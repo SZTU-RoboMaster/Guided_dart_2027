@@ -1,3 +1,0 @@
-D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/Guided_dart_2027.elf.dir
-D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/edit_cache.dir
-D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/rebuild_cache.dir
