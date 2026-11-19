@@ -93,7 +93,6 @@ extern "C" {
 #include "vision_link.h"
 #include "flight_state.h"
 #include "dart_control.h"
-#include "lora_telemetry.h"
 
 /* ─── 版本 ─── */
 #define COMPONENT_VERSION_MAJOR  2

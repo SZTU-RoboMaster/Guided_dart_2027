@@ -104,7 +104,9 @@
 | `GREEN_THRESHOLD_*`、`EXPOSURE_US`、`GAIN_DB` | 见脚本 | `openmv_*.py` | 现场调参 | 12.5 m 实测距离下的 LAB 分布与曝光 |
 | `BLOB_*`、`MIN_*`、`MAX_*` | 见脚本 | `openmv_*.py` | 现场调参 | 12.5 m 处目标约 7.2 px，门限过高会直接漏检 |
 | `DIST_A` / `DIST_B` | 已标定 | `openmv_*.py` | 必须实测 | ≥6 个已知距离拟合 `Z_mm = A/r + B`；`DISTANCE_CALIBRATED` 已置 True |
-| `ROI_HALF_TRACK`、`ROI_FULL_SCAN_EVERY` | 见脚本 | `openmv_*.py` | 数据调参 | 帧间位移、重捕获时间与帧率的折中 |
+| `ROI_HALF_MIN/MAX/BASE`、`ROI_RADIUS_SCALE`、`ROI_SPEED_LOOKAHEAD_S`、`ROI_LOST_MARGIN_*`、`ROI_FULL_SCAN_EVERY` | 见脚本 | `openmv_*.py` | **必须实测/数据调参** | 依据目标半径、帧间位移、短时丢帧率和实际 FPS 调整动态 ROI；最小/最大半边长必须保证目标不易出窗且不造成明显帧率下降 |
+| `FUSION_WINDOW_FRAMES`、`FUSION_MIN_HITS`、`FUSION_MIN_RATIO` | 5 / 3 / 0.60 | `openmv_*.py` | **必须实测/数据调参** | 多帧测量融合窗口、最小命中数和出现比例；提高可抑制随机噪声但会增加首次捕获延迟，过高会漏掉远距离间歇目标 |
+| `FUSION_ASSOC_MIN/MAX_PX`、`FUSION_MAX_MISSED_FRAMES`、`FUSION_MISS_CONF_PENALTY` | 24 / 60 / 2 / 8 | `openmv_*.py` | **必须实测/数据调参** | 空间关联门限、允许短时漏检帧数和漏检置信度衰减；依据目标帧间位移、漏检持续时间和误检跳变样本调整 |
 | `JUMP_*`（跳变门控三参数） | 见脚本 | `openmv_*.py` | 数据调参 | 依据真实目标运动与误检跳变样本 |
 
 ### 1.6 制导层
@@ -149,15 +151,20 @@
 | `DART_V_TAU_S` | 3.8 | `dart_config.h:177` | 必须辨识 | 与上一条**必须一起辨识**，单改一个拟合不出曲线形状 |
 | `DART_V_MIN_MPS` | 5.0 | `dart_config.h:178` | 通常固定 | 速度衰减下限 |
 | `DART_SPEED_DECAY_ENABLE` | 1 | `dart_config.h:175` | 通常固定 | 关闭则 `V_est` 恒为 `V_LAUNCH` |
-| `DART_BALLISTIC_MIN_SPEED_MPS` | 5.0 | `dart_config.h:183` | 数据调参 | **仅影响遥测**，不改变制导指令 |
-| `DART_BALLISTIC_ACCEL_LPF_ALPHA` | 0.12 | `dart_config.h:184` | 数据调参 | **仅影响遥测** |
-| `DART_BALLISTIC_TRACK_RATE_LPF_ALPHA` | 0.15 | `dart_config.h:185` | 数据调参 | **仅影响遥测** |
-| `DART_BALLISTIC_MAX_LATERAL_ACCEL_MPS2` | 30.0 | `dart_config.h:186` | 必须核对 | **仅影响遥测**；与气动能力和 IMU 量程一致即可 |
+| `DART_BALLISTIC_MIN_SPEED_MPS` | 5.0 | `dart_config.h` | 数据调参 | 影响速度方向反馈的积分步长和遥测 |
+| `DART_BALLISTIC_ACCEL_LPF_ALPHA` | 0.12 | `dart_config.h` | 数据调参 | 影响速度方向反馈的平滑度和响应滞后 |
+| `DART_BALLISTIC_TRACK_RATE_LPF_ALPHA` | 0.15 | `dart_config.h` | 数据调参 | 影响航迹角速度遥测；当前不直接进入制导 |
+| `DART_BALLISTIC_MAX_LATERAL_ACCEL_MPS2` | 30.0 | `dart_config.h` | 必须核对 | 限制速度方向估计的横向加速度；与气动能力和 IMU 量程一致 |
+| `DART_GUIDANCE_VELOCITY_FEEDBACK_ENABLE` | 1 | `dart_config.h` | 台架验证 | 速度方向反馈总开关；估计链路未验证前置 0 |
+| `DART_GUIDANCE_VELOCITY_YAW_GAIN` | 0.80 | `dart_config.h` | 飞行调参 | 速度偏航角到 `r_cmd` 的增益，单位 `(rad/s)/rad` |
+| `DART_GUIDANCE_VELOCITY_PITCH_GAIN` | 0.80 | `dart_config.h` | 飞行调参 | 速度俯仰角到 `q_cmd` 的增益，单位 `(rad/s)/rad` |
+| `DART_GUIDANCE_VELOCITY_ERROR_LIMIT_RAD` | 0.50 | `dart_config.h` | 通常固定 | 速度方向异常时的单轴误差限幅 |
 | `DART_BALLISTIC_GRAVITY_MPS2` | 9.80665 | `dart_config.h:182` | 通常固定 | 标准常数，不通过飞行调参 |
 
-> 弹道估计器仍输出速度方向/航迹角供遥测，但**已不再作为制导前馈**
-> （增广比例导引的 λ̇ 项已隐含速度方向失配）。因此这一层的任何取值都**不会
-> 改变制导指令**，不需要为命中精度调它。
+> 弹道估计器输出的速度方向相对机体偏角现在会进入制导，补偿“相机对准目标但
+> 速度方向偏离目标”的情况。调参前必须先用静态重力补偿和低能量飞行数据确认
+> `ballistic_valid`、`track_yaw_rad`、`track_pitch_rad` 的符号与量级；否则先关闭
+> `DART_GUIDANCE_VELOCITY_FEEDBACK_ENABLE`，不要用错误的航迹估计驱动舵面。
 
 ---
 

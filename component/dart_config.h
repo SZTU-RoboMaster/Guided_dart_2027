@@ -29,18 +29,18 @@
 /* 置信度门限构成迟滞: 进入 GUIDE 用 ACQUIRE (严格), 留在 GUIDE 用 HOLD (宽松),
  * 必须满足 HOLD <= ACQUIRE, 否则会在 GUIDE/COAST 间以帧率反复横跳。
  * HOLD 低于视觉端 CONF_ACCEPT 时无意义 —— 视觉端不会发送该区间之外的帧。 */
-#define DART_VISION_CONF_ACQUIRE        58U
-#define DART_VISION_CONF_HOLD           52U
+#define DART_VISION_CONF_ACQUIRE        52U
+#define DART_VISION_CONF_HOLD           50U
 #define DART_VISION_FRESH_MS            45U
 #define DART_VISION_COAST_MS            120U
-#define DART_VISION_FAILSAFE_MS         280U
-#define DART_VISION_LOCK_FRAMES         3U
+#define DART_VISION_FAILSAFE_MS         500U
+#define DART_VISION_LOCK_FRAMES         5U
 /* 视觉帧率估计参数：使用视觉帧时间戳计算，并进行一阶低通。 */
 #define DART_VISION_FPS_LPF_ALPHA       0.20f
 #define DART_VISION_FPS_TIMEOUT_MS      1000U
 
 /* 从图像采集到控制指令的延迟估计。舵机延迟通常占比最大。 */
-#define DART_CAMERA_PIPELINE_DELAY_S    0.005f
+#define DART_CAMERA_PIPELINE_DELAY_S    0.002f
 #define DART_SERVO_DELAY_S              0.002f
 #define DART_ROLL_PHASE_LEAD_ENABLE     1
 
@@ -63,16 +63,25 @@
 
 /* ── 增广比例导引 (APN) ──
  * 角速度指令 = 弱追踪项 + N·λ̇ (比例导引) + K_ff·λ̈ (目标机动前馈)
+ *              + 速度方向反馈项
  * 主导项 N·λ̇ 用于建立碰撞航线; λ̈ 前馈提前响应目标加减速;
- * 弱追踪项随 T_go 衰减, 远距用于把目标拉回视场, 末端让位给纯比例导引,
- * 避免追踪法在末端产生过载陡增。 */
-#define DART_GUIDANCE_NAV_RATIO        2.8f    /* 导航比 N, 经典 3~5 */
-#define DART_GUIDANCE_K_ACCEL_FEED     0.3f    /* 目标机动前馈增益 (λ̈ 项) */
-#define DART_GUIDANCE_K_CAPTURE        0.5f    /* 弱追踪项系数 (远距保视场) */
+ * 弱追踪项远距用于把目标拉回视场, 是否随 T_go 衰减由下方开关控制。 */
+#define DART_GUIDANCE_NAV_RATIO        3.5f    /* 导航比 N, 经典 3~5 */
+#define DART_GUIDANCE_K_ACCEL_FEED     1.0f    /* 目标机动前馈增益 (λ̈ 项) */
+#define DART_GUIDANCE_K_CAPTURE        1.0f    /* 弱追踪项系数 (远距保视场) */
+#define DART_GUIDANCE_CAPTURE_DECAY_ENABLE  0  /* 0=追踪项全程有效; 1=末端线性衰减 */
+
+/* 速度方向反馈：track_yaw/track_pitch 是速度方向相对机体 +X 轴的偏角。
+ * 现有 LOS 项已经负责把目标拉向视线方向，因此这里仅补上缺失的 -track 项，
+ * 避免重复叠加 LOS 角度。增益单位为 (rad/s)/rad，初值仅供台架验证。 */
+#define DART_GUIDANCE_VELOCITY_FEEDBACK_ENABLE  1
+#define DART_GUIDANCE_VELOCITY_YAW_GAIN         0.80f
+#define DART_GUIDANCE_VELOCITY_PITCH_GAIN       0.80f
+#define DART_GUIDANCE_VELOCITY_ERROR_LIMIT_RAD  0.50f
 
 /* 置信度缩放下限。该乘子作用在整条制导指令上, 等价于缩放导航比 N,
  * 下限设得过低会让 N 掉出比例导引的稳定区间 (N >= 2)。0.7 对应 N_eff >= 2.1。 */
-#define DART_GUIDANCE_CONF_SCALE_MIN   0.7f
+#define DART_GUIDANCE_CONF_SCALE_MIN   0.8f
 
 /* ── 制导律模式选择 ──
  * 0 = 增广比例导引 (APN):   N·λ̇ + K_ff·λ̈  (前馈目标机动, 依赖 λ̈ 质量)
@@ -103,7 +112,7 @@
  * 取 3.0 ≈ 物理峰值的 10 倍、噪声 σ 的 ~30 倍: 不碰真实机动, 只截掉
  * 会让 K_ff·λ̈ 单独打满指令的异常值。原值 25.0 是物理峰值的 86 倍,
  * 实际上等于没有限幅。 */
-#define DART_GUIDANCE_FILTER_ACC_LIMIT 3.0f
+#define DART_GUIDANCE_FILTER_ACC_LIMIT 3.5f
 
 /* 视觉 λ̇ 低通时间常数 (s)。λ̇ 主来源是视觉像素速度 (vx/vy 换算),
  * β 通道为位置辅助, 两者在同一个 rate 变量上叠加。
@@ -125,7 +134,7 @@
 #define DART_GUIDANCE_FAR_TGO_S        0.90f
 
 //期望角速度限幅
-#define DART_GUIDANCE_RATE_LIMIT       3.5f
+#define DART_GUIDANCE_RATE_LIMIT       4.0f
 
 //滚转通道稳定控制
 #define DART_GUIDANCE_ROLL_KP           1.4f
@@ -154,14 +163,15 @@
 #define DART_AHRS_ACCEL_MIN_G           0.86f
 #define DART_AHRS_ACCEL_MAX_G           1.14f
 #define DART_AHRS_INFLIGHT_ACCEL_WEIGHT 0.01f
+#define DART_AHRS_STATIONARY_GYRO_MAX_RAD_S 0.08f
 
 /* 发射与状态判定阈值。 */
-#define DART_LAUNCH_ACCEL_MPS2          20.4f
+#define DART_LAUNCH_ACCEL_MPS2          24.4f
 #define DART_LAUNCH_CONFIRM_S           0.008f
 #define DART_LAUNCH_HOLDOFF_S           0.010f
-#define DART_IMPACT_ACCEL_MPS2          34.0f /* ICM 配置量程为正负 4 g */
-#define DART_IMPACT_BLANKING_S          0.8f
-#define DART_MAX_FLIGHT_TIME_S          60.0f
+#define DART_IMPACT_ACCEL_MPS2          34.0f /* ICM 配置量程为正负 8 g */
+#define DART_IMPACT_BLANKING_S          2.0f
+#define DART_MAX_FLIGHT_TIME_S          420.0f
 
 /* 简化空速调度。用于缩放控制效能 (q_scale)、fallback_tgo() 和遥测。
  *
@@ -176,11 +186,11 @@
  * 在实测数据出来之前不要继续试凑 V_LAUNCH —— 单改初速拟合不了曲线的
  * 形状 (τ)，两者必须一起辨识。步骤见 docs/testing/02_TEST_PROCEDURE.md 第 12 节。 */
 #define DART_SPEED_DECAY_ENABLE         1
-#define DART_V_LAUNCH_MPS               18.0f   /* 待实测 */
-#define DART_V_TAU_S                    3.8f    /* 待实测 */
+#define DART_V_LAUNCH_MPS               17.0f   /* 待实测 *///18
+#define DART_V_TAU_S                    4.0f    /* 待实测 *///4
 #define DART_V_MIN_MPS                  5.0f
 
-/* 基于 IMU 的速度方向估计。输出航迹角仅用于遥测，不再作为制导前馈。 */
+/* 基于 IMU 的速度方向估计。输出航迹角用于速度方向反馈和遥测。 */
 #define DART_BALLISTIC_ESTIMATOR_ENABLE       1
 #define DART_BALLISTIC_GRAVITY_MPS2           9.80665f
 #define DART_BALLISTIC_MIN_SPEED_MPS          5.0f
@@ -188,8 +198,8 @@
 #define DART_BALLISTIC_TRACK_RATE_LPF_ALPHA   0.15f
 #define DART_BALLISTIC_MAX_LATERAL_ACCEL_MPS2 30.0f
 
-/* 弹道估计器仍计算速度方向/航迹角用于遥测，但不再作为制导前馈：
- * 增广比例导引的 λ̇ 项已隐含速度方向失配，显式航迹反馈是冗余的。 */
+/* 弹道估计器的航迹角只在 ballistic_valid 有效时进入制导，
+ * 用于修正速度方向与机体俯仰/偏航方向不一致造成的偏差。 */
 
 /* IMU 安装映射，依据旧工程中芯片 X/Y 轴互换的说明。完成轴向测试后只需在此
  * 修改符号，无须改动控制代码。 */

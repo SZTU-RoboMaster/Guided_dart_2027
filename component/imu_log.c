@@ -1,0 +1,327 @@
+#include "imu_log.h"
+
+#include "external_flash.h"
+#include "lora_protocol.h"
+#include "main.h"
+
+#include <math.h>
+#include <stddef.h>
+#include <string.h>
+
+#define IMU_LOG_MAGIC 0x474F4C49UL
+#define IMU_LOG_VERSION 2U
+#define IMU_LOG_BASE_ADDRESS 0x080000UL
+#define IMU_LOG_DATA_ADDRESS (IMU_LOG_BASE_ADDRESS + 0x1000UL)
+#ifndef IMU_LOG_REGION_SIZE
+#define IMU_LOG_REGION_SIZE 0x800000UL
+#endif
+#define IMU_LOG_SECTOR_SIZE 0x1000UL
+#define IMU_LOG_BUFFER_RECORDS 256U
+#define IMU_LOG_MAX_RECORDS ((IMU_LOG_REGION_SIZE - 0x1000UL) / IMU_LOG_RECORD_SIZE)
+#define IMU_LOG_SECTOR_RECORDS (IMU_LOG_SECTOR_SIZE / IMU_LOG_RECORD_SIZE)
+#define IMU_LOG_OLD_MAX_RECORDS (0x03F000UL / IMU_LOG_RECORD_SIZE)
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t record_size;
+    uint16_t sample_rate_hz;
+    uint16_t reserved;
+    uint32_t record_count;
+    uint32_t data_bytes;
+    uint32_t crc32_placeholder;
+    uint32_t commit;
+} __attribute__((packed)) imu_log_header_t;
+
+_Static_assert(sizeof(imu_log_record_t) == IMU_LOG_RECORD_SIZE,
+               "原始 IMU 日志记录长度必须保持 32 字节");
+
+#define IMU_LOG_COMMIT 0xA55AA55AUL
+
+static imu_log_state_t state;
+static uint16_t sample_rate_hz;
+static uint32_t record_count;
+static uint32_t write_index;
+static uint16_t session_generation;
+static imu_log_record_t buffer[IMU_LOG_BUFFER_RECORDS];
+static uint16_t buffer_count;
+static bool erase_pending;
+static bool header_pending;
+static bool sector_ready;
+static uint8_t finish_step;
+
+static int16_t scaled_i16(float value, float scale)
+{
+    const float scaled = value * scale;
+    if (scaled > 32767.0f) return INT16_MAX;
+    if (scaled < -32768.0f) return INT16_MIN;
+    return (int16_t)scaled;
+}
+
+static uint16_t scaled_u16(float value, float scale)
+{
+    if (!(value > 0.0f)) return 0U;
+    const float scaled = value * scale;
+    return scaled >= 65535.0f ? UINT16_MAX : (uint16_t)scaled;
+}
+
+static bool write_header_start(void)
+{
+    const imu_log_header_t header = {
+        IMU_LOG_MAGIC, IMU_LOG_VERSION, IMU_LOG_RECORD_SIZE, sample_rate_hz,
+        session_generation, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX
+    };
+    return external_flash_write(IMU_LOG_BASE_ADDRESS, &header, sizeof(header));
+}
+
+static bool write_header_finish_step(uint8_t step)
+{
+    const uint32_t offsets[4] = {
+        offsetof(imu_log_header_t, record_count),
+        offsetof(imu_log_header_t, data_bytes),
+        offsetof(imu_log_header_t, crc32_placeholder),
+        offsetof(imu_log_header_t, commit)
+    };
+    const uint32_t values[4] = {
+        record_count, record_count * IMU_LOG_RECORD_SIZE, write_index, IMU_LOG_COMMIT
+    };
+    /* 提交标志最后写入；每轮主循环只编程一个字段，避免连续页写占用控制周期。 */
+    return step < 4U && external_flash_write(IMU_LOG_BASE_ADDRESS + offsets[step],
+                                             &values[step], sizeof(values[step]));
+}
+
+static uint32_t scan_record_count(uint32_t limit, bool tagged)
+{
+    imu_log_record_t records[8];
+    uint32_t boundary = 0U;
+    uint32_t previous_tick = 0U;
+    uint32_t first_invalid = limit;
+    uint32_t resumed_valid = limit;
+    bool previous_valid = false;
+    for (uint32_t count = 0U; count < limit; count += 8U) {
+        if (!external_flash_read(IMU_LOG_DATA_ADDRESS + count * IMU_LOG_RECORD_SIZE,
+                                 records, sizeof(records))) return 0U;
+        for (uint32_t i = 0U; i < 8U; ++i) {
+            const uint32_t index = count + i;
+            const uint16_t crc = lora_protocol_crc16((const uint8_t *)&records[i],
+                                                     offsetof(imu_log_record_t, crc16));
+            const uint16_t generation = (uint16_t)(records[i].phase >> 4U)
+                                      | ((uint16_t)(records[i].flags >> 3U) << 4U);
+            const bool valid = records[i].crc16 == crc
+                            && (!tagged || generation == session_generation);
+            if (!valid) {
+                if (first_invalid == limit) first_invalid = index;
+                previous_valid = false;
+                continue;
+            }
+            if (first_invalid != limit && resumed_valid == limit) resumed_valid = index;
+            if (previous_valid && records[i].timestamp_ms - previous_tick > 0x80000000UL) {
+                boundary = index;
+            }
+            previous_tick = records[i].timestamp_ms;
+            previous_valid = true;
+        }
+    }
+    if (first_invalid != limit) {
+        write_index = first_invalid;
+        return resumed_valid == limit ? first_invalid
+                                      : limit - resumed_valid + first_invalid;
+    }
+    write_index = boundary;
+    return limit;
+}
+
+static bool flush_buffer(void)
+{
+    if (buffer_count == 0U) return true;
+    const uint32_t sector_room = IMU_LOG_SECTOR_RECORDS
+                               - write_index % IMU_LOG_SECTOR_RECORDS;
+    const uint8_t count = buffer_count < 8U && buffer_count < sector_room
+                        ? (uint8_t)buffer_count
+                        : (uint8_t)(sector_room < 8U ? sector_room : 8U);
+    const uint32_t address = IMU_LOG_DATA_ADDRESS + write_index * IMU_LOG_RECORD_SIZE;
+    const uint32_t length = (uint32_t)count * IMU_LOG_RECORD_SIZE;
+    if (!external_flash_write(address, buffer, length)) return false;
+    record_count = record_count + count > IMU_LOG_MAX_RECORDS
+                 ? IMU_LOG_MAX_RECORDS : record_count + count;
+    write_index = (write_index + count) % IMU_LOG_MAX_RECORDS;
+    buffer_count -= count;
+    if (buffer_count > 0U) {
+        memmove(buffer, buffer + count, (uint32_t)buffer_count * IMU_LOG_RECORD_SIZE);
+    }
+    if (write_index % IMU_LOG_SECTOR_RECORDS == 0U) sector_ready = false;
+    return true;
+}
+
+void imu_log_init(void)
+{
+    state = IMU_LOG_IDLE;
+    sample_rate_hz = IMU_LOG_SAMPLE_RATE_HZ;
+    record_count = 0U;
+    write_index = 0U;
+    session_generation = 0U;
+    buffer_count = 0U;
+    erase_pending = false;
+    header_pending = false;
+    sector_ready = false;
+    finish_step = 0U;
+
+    imu_log_header_t header;
+    if (!external_flash_read(IMU_LOG_BASE_ADDRESS, &header, sizeof(header))
+        || header.magic != IMU_LOG_MAGIC
+        || (header.version != 1U && header.version != IMU_LOG_VERSION)
+        || header.record_size != IMU_LOG_RECORD_SIZE
+        || header.sample_rate_hz != IMU_LOG_SAMPLE_RATE_HZ) return;
+
+    sample_rate_hz = header.sample_rate_hz;
+    session_generation = header.version == IMU_LOG_VERSION ? header.reserved : 0U;
+    const uint32_t limit = header.version == 1U ? IMU_LOG_OLD_MAX_RECORDS
+                                                  : IMU_LOG_MAX_RECORDS;
+    if (header.commit == IMU_LOG_COMMIT && header.record_count > 0U
+        && header.record_count <= limit
+        && header.data_bytes == header.record_count * IMU_LOG_RECORD_SIZE
+        && (header.version == 1U || header.crc32_placeholder < limit)) {
+        record_count = header.record_count;
+        write_index = header.version == 1U ? record_count : header.crc32_placeholder;
+    } else {
+        /* 断电后按本次采集标记找回有效记录；循环写满时按时间戳定位首帧。 */
+        record_count = scan_record_count(limit, header.version == IMU_LOG_VERSION);
+        if (header.version == 1U) write_index = record_count;
+    }
+    if (record_count > 0U) state = IMU_LOG_READY;
+}
+
+bool imu_log_start(uint16_t requested_rate_hz)
+{
+    /* 无线 ACK 丢失后重发 START 不得再次擦除已经记录的数据。 */
+    if (state == IMU_LOG_RECORDING) return requested_rate_hz == sample_rate_hz;
+    if (state == IMU_LOG_FINALIZING || requested_rate_hz == 0U) return false;
+    /* 上电时已探测 Flash；运行期只快速检查忙状态，故障时不能阻塞飞控。 */
+    bool busy;
+    if (!external_flash_get_busy(&busy) || busy) return false;
+    if (!external_flash_erase_sector_async(IMU_LOG_BASE_ADDRESS)) return false;
+    session_generation = (uint16_t)((session_generation + 1U) & 0x01FFU);
+    sample_rate_hz = requested_rate_hz;
+    record_count = 0U;
+    write_index = 0U;
+    buffer_count = 0U;
+    erase_pending = false;
+    header_pending = true;
+    sector_ready = false;
+    finish_step = 0U;
+    state = IMU_LOG_RECORDING;
+    return true;
+}
+
+bool imu_log_stop(void)
+{
+    if (state == IMU_LOG_READY || state == IMU_LOG_FINALIZING) return true;
+    if (state != IMU_LOG_RECORDING) return false;
+    state = IMU_LOG_FINALIZING;
+    return true;
+}
+
+void imu_log_capture(const dart_data_t *data)
+{
+    if (state != IMU_LOG_RECORDING || data == NULL) return;
+    if (buffer_count >= IMU_LOG_BUFFER_RECORDS) {
+        /* Flash 长时间不可写时明确报错，不能静默丢帧后仍声称日志完整。 */
+        state = IMU_LOG_ERROR;
+        return;
+    }
+    imu_log_record_t *record = &buffer[buffer_count];
+    memset(record, 0, sizeof(*record));
+    record->timestamp_ms = HAL_GetTick();
+    record->ax_cms2 = scaled_i16(data->ax, 100.0f);
+    record->ay_cms2 = scaled_i16(data->ay, 100.0f);
+    record->az_cms2 = scaled_i16(data->az, 100.0f);
+    record->p_mrad_s = scaled_i16(data->p, 1000.0f);
+    record->q_mrad_s = scaled_i16(data->q, 1000.0f);
+    record->r_mrad_s = scaled_i16(data->r, 1000.0f);
+    record->roll_mrad = scaled_i16(data->roll, 1000.0f);
+    record->pitch_mrad = scaled_i16(data->pitch, 1000.0f);
+    record->yaw_mrad = scaled_i16(data->yaw, 1000.0f);
+    record->velocity_yaw_mrad = scaled_i16(data->velocity_yaw_rad, 1000.0f);
+    record->velocity_pitch_mrad = scaled_i16(data->velocity_pitch_rad, 1000.0f);
+    record->speed_cms = scaled_u16(data->V_est, 100.0f);
+    record->phase = ((uint8_t)data->phase & 0x0FU)
+                  | (uint8_t)((session_generation & 0x0FU) << 4U);
+    record->flags = (data->ref_valid ? 0x01U : 0U)
+                  | (data->ballistic_valid ? 0x02U : 0U)
+                  | (data->impact_detected ? 0x04U : 0U)
+                  | (uint8_t)((session_generation >> 4U) << 3U);
+    record->crc16 = lora_protocol_crc16((const uint8_t *)record,
+                                        offsetof(imu_log_record_t, crc16));
+    ++buffer_count;
+}
+
+void imu_log_process(void)
+{
+    if (state != IMU_LOG_RECORDING && state != IMU_LOG_FINALIZING) return;
+    if (header_pending) {
+        bool busy;
+        if (!external_flash_get_busy(&busy)) {
+            state = IMU_LOG_ERROR;
+            return;
+        }
+        if (busy) return;
+        header_pending = false;
+        if (!write_header_start()) state = IMU_LOG_ERROR;
+        return;
+    }
+    if (erase_pending) {
+        bool busy;
+        if (!external_flash_get_busy(&busy)) {
+            state = IMU_LOG_ERROR;
+            return;
+        }
+        if (busy) return;
+        erase_pending = false;
+        sector_ready = true;
+    }
+    if (buffer_count > 0U && write_index % IMU_LOG_SECTOR_RECORDS == 0U && !sector_ready) {
+        /* 扇区擦除异步进行，200 Hz 控制循环继续把样本暂存于 RAM。 */
+        erase_pending = external_flash_erase_sector_async(
+            IMU_LOG_DATA_ADDRESS + write_index * IMU_LOG_RECORD_SIZE);
+        if (!erase_pending) state = IMU_LOG_ERROR;
+        else if (record_count == IMU_LOG_MAX_RECORDS) {
+            record_count -= IMU_LOG_SECTOR_RECORDS;
+        }
+        return;
+    }
+    if (buffer_count > 0U
+        && (buffer_count >= 8U || state == IMU_LOG_FINALIZING)) {
+        if (!flush_buffer()) state = IMU_LOG_ERROR;
+        return;
+    }
+    if (state != IMU_LOG_FINALIZING) return;
+    if (!write_header_finish_step(finish_step)) state = IMU_LOG_ERROR;
+    else if (++finish_step == 4U) state = IMU_LOG_READY;
+}
+
+void imu_log_get_info(imu_log_info_t *info)
+{
+    if (info == NULL) return;
+    info->state = state;
+    info->sample_rate_hz = sample_rate_hz;
+    info->record_size = IMU_LOG_RECORD_SIZE;
+    info->record_count = record_count + buffer_count > IMU_LOG_MAX_RECORDS
+                       ? IMU_LOG_MAX_RECORDS : record_count + buffer_count;
+    info->data_bytes = info->record_count * IMU_LOG_RECORD_SIZE;
+}
+
+bool imu_log_read(uint32_t offset, uint8_t *data, uint8_t length)
+{
+    if (state != IMU_LOG_READY || data == NULL || length == 0U || length > 40U) return false;
+    if (offset >= record_count * IMU_LOG_RECORD_SIZE
+        || length > record_count * IMU_LOG_RECORD_SIZE - offset) return false;
+    const uint32_t oldest = (write_index + IMU_LOG_MAX_RECORDS - record_count)
+                          % IMU_LOG_MAX_RECORDS;
+    const uint32_t physical = (oldest * IMU_LOG_RECORD_SIZE + offset)
+                            % (IMU_LOG_MAX_RECORDS * IMU_LOG_RECORD_SIZE);
+    const uint32_t remaining = IMU_LOG_MAX_RECORDS * IMU_LOG_RECORD_SIZE - physical;
+    const uint32_t first = length < remaining ? length : remaining;
+    return external_flash_read(IMU_LOG_DATA_ADDRESS + physical, data, first)
+        && (first == length || external_flash_read(IMU_LOG_DATA_ADDRESS,
+                                                  data + first, length - first));
+}
