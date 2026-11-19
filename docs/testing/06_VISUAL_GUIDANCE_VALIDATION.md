@@ -36,7 +36,7 @@
 fps、valid、cx、cy、r、conf、dist、blobs
 ```
 
-目标在画面中心、左/右/上/下各停留 10 s，记录有效帧率、误检和丢检。STM32 端观察 `vision_link_stats_t.good_frames` 连续增加，`crc_errors` 和 `uart_errors` 不应持续增长。遮挡目标后应先失效，再按超时进入保护。
+目标在画面中心、左/右/上/下各停留 10 s，记录有效帧率、误检和丢检。对目标做短时遮挡或降低亮度，确认 5 帧融合窗口内出现至少 3 帧时仍可保持目标，连续超过允许漏检帧数后才失效；随机单帧绿色噪声不应触发锁定。STM32 端观察 `vision_link_stats_t.good_frames` 连续增加，`crc_errors` 和 `uart_errors` 不应持续增长。遮挡目标后应先失效，再按超时进入保护。
 
 验收：目标移动方向与 `cx/cy` 变化一致；有效帧率和延迟满足后续测试要求。若 T0 不通过，不调制导增益。
 
@@ -75,8 +75,12 @@ fps、valid、cx、cy、r、conf、dist、blobs
 | `FPS_TARGET` | OpenMV 脚本 | 目标帧率；过高可能导致处理超时和实际 FPS 下降 |
 | `GREEN_THRESHOLDS` | OpenMV 脚本 | 颜色召回率与误检率；范围过宽会误检，过窄会漏检 |
 | `BLOB_PIXELS_MIN`、`BLOB_AREA_MIN/MAX` | OpenMV 脚本 | 最小目标尺寸和杂点抑制；过大可能漏掉远处目标 |
-| `ROI_HALF_TRACK` | OpenMV 脚本 | 跟踪窗口大小；过小易丢目标，过大会增加计算量和误检 |
+| `ROI_HALF_MIN/MAX/BASE`、`ROI_RADIUS_SCALE` | OpenMV 脚本 | 动态跟踪窗口的尺寸范围和目标半径系数；过小易丢目标，过大会增加计算量和误检 |
+| `ROI_SPEED_LOOKAHEAD_S`、`ROI_LOST_MARGIN_*` | OpenMV 脚本 | 运动速度和短时丢帧的窗口裕量；过小易出窗，过大会增加计算量 |
 | `ROI_FULL_SCAN_EVERY` | OpenMV 脚本 | 全图重扫周期；更小利于重捕获但降低帧率 |
+| `FUSION_WINDOW_FRAMES`、`FUSION_MIN_HITS`、`FUSION_MIN_RATIO` | OpenMV 脚本 | ROI 内目标测量的时间融合窗口、最小命中数和出现比例；用于过滤单帧噪声和间歇漏检，过高会延迟首次捕获 |
+| `FUSION_ASSOC_MIN/MAX_PX` | OpenMV 脚本 | 多帧样本的空间关联范围；过小会把运动目标拆成多条轨迹，过大会合并相邻噪声目标 |
+| `FUSION_MAX_MISSED_FRAMES`、`FUSION_MISS_CONF_PENALTY` | OpenMV 脚本 | 锁定后允许的短时漏检帧数及置信度衰减；过大可能输出过时预测 |
 | `CONF_ACCEPT`、`CONF_STRONG`、`CONF_REACQUIRE` | OpenMV 脚本 | 置信度门控；提高可减少误检但会延迟捕获 |
 | `DIST_A`、`DIST_B` | OpenMV 脚本 | 半径到距离的标定模型；错误会污染 `t_go` |
 | `EXPOSURE_US`、`GAIN_DB` | OpenMV 脚本 | 亮度、拖影和噪声；先保证目标轮廓，再追求帧率 |

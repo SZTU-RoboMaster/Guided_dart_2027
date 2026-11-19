@@ -404,7 +404,10 @@ void dart_control_process(void)
             (void)guidance_update(&guidance, &vision,
                                   data.flight_roll, data.p, /* 滚转角和滚转角速度 */
                                   data.p, data.q, data.r,
-                                  data.V_est, data.flight_time_s,
+                                  data.V_est,
+                                  data.track_yaw_rad, data.track_pitch_rad,
+                                  data.ballistic_valid,
+                                  data.flight_time_s,
                                   frame_dt_s, vision_age_ms,
                                   &last_guidance);
             guidance_fresh = true;

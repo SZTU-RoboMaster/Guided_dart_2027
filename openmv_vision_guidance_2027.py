@@ -7,6 +7,7 @@ Design goals:
   - Stable green LED blob detection for guided dart experiments.
   - QVGA RGB565, fixed ISP settings, target FPS >= 50 Hz.
   - ROI tracking with periodic full-frame recovery.
+  - ROI temporal measurement fusion for intermittent far-target detections.
   - Multi-candidate scoring: color blob quality + roundness/ratio + history.
   - Raw frame detection, jump rejection, and ROI history for reacquisition.
   - 24-byte big-endian UART frame at 921600 bps, CRC16-CCITT.
@@ -67,13 +68,13 @@ FPS_TARGET = 60
 UART_PORT = 3
 UART_BAUD = 921600
 
-EXPOSURE_US = 2500
-GAIN_DB = 10
+EXPOSURE_US = 3400
+GAIN_DB = 20
 
 # LAB thresholds for green LED in RGB565 mode.
 # Tune these in OpenMV IDE Threshold Editor under the real field lighting.
-GREEN_THRESHOLD_STRICT = (27, 100, -84, 8, -51, 68)    #(28, 100, -89, 7, -19, 96)
-GREEN_THRESHOLD_WIDE = (25, 100, -85, -15, -20, 90)
+GREEN_THRESHOLD_STRICT = (25, 100, -80, -16, -37, 127)    #(28, 100, -89, 7, -19, 96)
+GREEN_THRESHOLD_WIDE =(25, 100, -80, -16, -37, 127) #(22, 100, -83, -17, -22, 127)
 USE_WIDE_GREEN_FALLBACK = False
 GREEN_THRESHOLDS = [GREEN_THRESHOLD_STRICT]
 if USE_WIDE_GREEN_FALLBACK:
@@ -105,7 +106,16 @@ CONF_ACCEPT = 52
 # 那是采集参数 (GREEN_THRESHOLD_*/EXPOSURE_US) 的问题, 不要靠降门限掩盖。
 CONF_STRONG = 72
 CONF_REACQUIRE = 68
-LOCK_CONFIRM_FRAMES = 2
+
+# ROI 内目标检测的时间域融合参数。每帧只保存候选目标的测量值，避免复制整幅
+# QVGA 图像；候选位置必须在运动预测门限内，才能计入同一条目标轨迹。
+FUSION_WINDOW_FRAMES = 5
+FUSION_MIN_HITS = 3
+FUSION_MIN_RATIO = 0.60
+FUSION_ASSOC_MIN_PX = 24.0
+FUSION_ASSOC_MAX_PX = 60.0
+FUSION_MAX_MISSED_FRAMES = 2
+FUSION_MISS_CONF_PENALTY = 8.0
 
 MIN_BLOB_DENSITY = 0.24
 MIN_ROUNDNESS_ACCEPT = 0.42
@@ -116,7 +126,15 @@ MAX_CENTER_A = -18
 MIN_CENTER_B = -25
 MAX_CENTER_B = 95
 
-ROI_HALF_TRACK = 60
+# 动态跟踪 ROI 参数。ROI 半边长由目标半径、像素运动速度和短时丢帧裕量共同决定。
+# 目标较远时窗口会缩小以降低 find_blobs() 的计算量，目标变大或运动变快时会放大。
+ROI_HALF_MIN = 32
+ROI_HALF_MAX = 96
+ROI_HALF_BASE = 20
+ROI_RADIUS_SCALE = 3.0
+ROI_SPEED_LOOKAHEAD_S = 0.08
+ROI_LOST_MARGIN_MAX = 16
+ROI_LOST_MARGIN_PER_MS = 0.04
 ROI_FULL_SCAN_EVERY = 40
 
 JUMP_BASE_PX = 30.0
@@ -141,7 +159,7 @@ DIST_MAX_DM = 250
 # STM32 的第一分支 (distance_dm > 0) 就会把占位当测量采信。12.5 m 处目标半径
 # 在 1/2 px 之间抖动, r=1 的帧会发出 9 m, 使 t_go 在 0.54/0.78 s 之间以帧率
 # 翻转 —— 恰好发生在捕获瞬间, 直接污染 NEAR_TGO_S/FAR_TGO_S 的标定。
-DIST_UNAVAILABLE_DM = 0
+DIST_UNAVAILABLE_DM = 90
 
 # 距离一阶低通时间常数 (s)。滤波作用在 radius_px 上, 不是 dist_mm —— 见
 # estimate_distance_dm() 的说明。12.5 m 处 r 只有 2 px, 半径的整数量化和
@@ -332,6 +350,17 @@ def roi_around(cx, cy, half):
     return (x, y, w, h)
 
 
+def tracking_roi_half(tracker):
+    """根据当前目标尺寸和运动状态计算跟踪 ROI 半边长。"""
+    target_radius = max(float(tracker.r), 1.0)
+    size_half = ROI_HALF_BASE + target_radius * ROI_RADIUS_SCALE
+    motion_half = tracker.speed() * ROI_SPEED_LOOKAHEAD_S
+    lost_margin = clamp(tracker.lost_ms * ROI_LOST_MARGIN_PER_MS,
+                        0.0, ROI_LOST_MARGIN_MAX)
+    half = size_half + motion_half + lost_margin
+    return int(clamp(half, ROI_HALF_MIN, ROI_HALF_MAX) + 0.5)
+
+
 # ============================================================
 # Camera and UART
 # ============================================================
@@ -463,9 +492,10 @@ class TargetTracker:
         self.last_fresh_ms = 0
         self.last_area = 0
         self.last_conf = 0
-        self.pending_x = 0.0
-        self.pending_y = 0.0
-        self.pending_count = 0
+        self.fusion_frame_id = 0
+        self.fusion_slots = 0
+        self.fusion_samples = []
+        self.fusion_last_raw_frame = -1
 
     def has_history(self):
         return self.valid or self.lost_ms < LOST_TIMEOUT_MS
@@ -479,81 +509,184 @@ class TargetTracker:
             gate += JUMP_CONF_RELAX
         return clamp(gate, 24.0, 60.0)
 
+    def reset_fusion(self):
+        self.fusion_slots = 0
+        self.fusion_samples = []
+        self.fusion_last_raw_frame = -1
+
+    def advance_fusion_window(self):
+        self.fusion_frame_id += 1
+        if self.fusion_slots > 0:
+            self.fusion_slots = min(self.fusion_slots + 1,
+                                    FUSION_WINDOW_FRAMES)
+
+        first_frame = self.fusion_frame_id - FUSION_WINDOW_FRAMES + 1
+        while (self.fusion_samples and
+               self.fusion_samples[0][0] < first_frame):
+            self.fusion_samples.pop(0)
+
+        if not self.fusion_samples:
+            self.fusion_slots = 0
+
+    def record_fusion_sample(self, x, y, radius, area, conf, now_ms):
+        """将当前候选加入时间窗口，返回是否与历史轨迹空间关联。"""
+        if self.fusion_samples:
+            latest = self.fusion_samples[-1]
+            age_s = time.ticks_diff(now_ms, latest[6]) / 1000.0
+            age_s = clamp(age_s, 0.001, 0.250)
+            predicted_x = latest[1] + self.vx * age_s
+            predicted_y = latest[2] + self.vy * age_s
+            dx = x - predicted_x
+            dy = y - predicted_y
+            distance = math.sqrt(dx * dx + dy * dy)
+            gate = FUSION_ASSOC_MIN_PX + self.speed() * age_s * 0.5
+            gate = clamp(gate, FUSION_ASSOC_MIN_PX,
+                         FUSION_ASSOC_MAX_PX)
+            if distance > gate:
+                return False
+        else:
+            self.fusion_slots = 1
+
+        self.fusion_samples.append((self.fusion_frame_id, x, y, radius,
+                                    area, conf, now_ms))
+        self.fusion_last_raw_frame = self.fusion_frame_id
+        if len(self.fusion_samples) > FUSION_WINDOW_FRAMES:
+            self.fusion_samples.pop(0)
+        return True
+
+    def fusion_ready(self):
+        if self.fusion_slots < FUSION_MIN_HITS:
+            return False
+        required_hits = int(self.fusion_slots * FUSION_MIN_RATIO + 0.999)
+        required_hits = max(required_hits, FUSION_MIN_HITS)
+        return len(self.fusion_samples) >= required_hits
+
+    def fused_measurement(self, now_ms):
+        """将窗口内样本按置信度和新鲜度加权，并外推到当前时刻。"""
+        if not self.fusion_samples:
+            return None
+
+        first = self.fusion_samples[0]
+        latest = self.fusion_samples[-1]
+        span_s = time.ticks_diff(latest[6], first[6]) / 1000.0
+        if len(self.fusion_samples) >= 2 and span_s > 0.001:
+            fusion_vx = (latest[1] - first[1]) / span_s
+            fusion_vy = (latest[2] - first[2]) / span_s
+            fusion_vx = clamp(fusion_vx, -32768.0, 32767.0)
+            fusion_vy = clamp(fusion_vy, -32768.0, 32767.0)
+        else:
+            fusion_vx = self.vx
+            fusion_vy = self.vy
+
+        sum_weight = 0.0
+        sum_x = 0.0
+        sum_y = 0.0
+        sum_radius = 0.0
+        sum_area = 0.0
+        sum_conf = 0.0
+        for sample in self.fusion_samples:
+            age_s = time.ticks_diff(now_ms, sample[6]) / 1000.0
+            age_s = clamp(age_s, 0.0, 0.250)
+            age_frames = self.fusion_frame_id - sample[0]
+            weight = max(1.0, float(sample[5])) / (1.0 + 0.35 * age_frames)
+            aligned_x = sample[1] + fusion_vx * age_s
+            aligned_y = sample[2] + fusion_vy * age_s
+            sum_weight += weight
+            sum_x += aligned_x * weight
+            sum_y += aligned_y * weight
+            sum_radius += sample[3] * weight
+            sum_area += sample[4] * weight
+            sum_conf += sample[5] * weight
+
+        if sum_weight <= 0.0:
+            return None
+
+        missed_frames = max(0, self.fusion_frame_id -
+                            self.fusion_last_raw_frame)
+        fused_conf = sum_conf / sum_weight
+        fused_conf -= missed_frames * FUSION_MISS_CONF_PENALTY
+        return (sum_x / sum_weight, sum_y / sum_weight,
+                sum_radius / sum_weight, sum_area / sum_weight,
+                clamp(fused_conf, 0.0, 100.0), fusion_vx, fusion_vy,
+                missed_frames)
+
+    def apply_fused_measurement(self, measurement, now_ms, raw_seen):
+        x, y, radius, area, conf, vx, vy, missed_frames = measurement
+        self.x = clamp(x, 0.0, SENSOR_WIDTH - 1.0)
+        self.y = clamp(y, 0.0, SENSOR_HEIGHT - 1.0)
+        self.r = clamp(radius, 0.0, 65535.0)
+        self.vx = clamp(vx, -32768.0, 32767.0)
+        self.vy = clamp(vy, -32768.0, 32767.0)
+        self.last_area = int(clamp(area + 0.5, 0, 65535))
+        self.last_conf = int(clamp(conf + 0.5, 0, 100))
+        self.valid = True
+        if raw_seen:
+            self.lost_ms = 0
+        self.last_fresh_ms = now_ms
+
     def update(self, blob, conf, dt_ms, now_ms):
+        self.advance_fusion_window()
+
         if blob is None or conf < CONF_ACCEPT:
-            return self.mark_missed(dt_ms)
+            return self.mark_missed(dt_ms, now_ms)
 
         mx = float(blob.cx())
         my = float(blob.cy())
         mr = float(blob_radius(blob))
+        was_valid = self.valid
 
-        if not self.has_history():
-            if self.pending_count > 0:
-                pdx = mx - self.pending_x
-                pdy = my - self.pending_y
-                if math.sqrt(pdx * pdx + pdy * pdy) <= 18.0:
-                    self.pending_count += 1
-                else:
-                    self.pending_count = 1
-            else:
-                self.pending_count = 1
-            self.pending_x = mx
-            self.pending_y = my
+        if self.valid:
+            residual_x = mx - self.x
+            residual_y = my - self.y
+            residual = math.sqrt(residual_x * residual_x + residual_y * residual_y)
+            gate = self.dynamic_gate(conf)
+            if residual > gate and conf < CONF_REACQUIRE:
+                return self.mark_missed(dt_ms, now_ms)
 
-            if self.pending_count < LOCK_CONFIRM_FRAMES:
-                self.x = mx
-                self.y = my
-                self.r = mr
-                self.last_area = blob.area()
-                self.last_conf = conf
-                return False
+            sample_dt_ms = max(dt_ms, self.lost_ms + dt_ms)
+            dt_s = clamp(sample_dt_ms / 1000.0, 0.001, 0.250)
+            self.vx = clamp(residual_x / dt_s, -32768.0, 32767.0)
+            self.vy = clamp(residual_y / dt_s, -32768.0, 32767.0)
 
-            self.x = mx
-            self.y = my
-            self.r = mr
-            self.vx = 0.0
-            self.vy = 0.0
-            self.valid = True
-            self.lost_ms = 0
-            self.last_fresh_ms = now_ms
-            self.last_area = blob.area()
-            self.last_conf = conf
-            self.pending_count = 0
-            return True
+        # 候选跳变到另一位置时，只有高置信度重捕获允许重置融合窗口。
+        if not self.record_fusion_sample(mx, my, mr, blob.area(), conf,
+                                         now_ms):
+            if self.valid and conf < CONF_REACQUIRE:
+                return self.mark_missed(dt_ms, now_ms)
+            self.reset_fusion()
+            self.record_fusion_sample(mx, my, mr, blob.area(), conf, now_ms)
 
-        residual_x = mx - self.x
-        residual_y = my - self.y
-        residual = math.sqrt(residual_x * residual_x + residual_y * residual_y)
-        gate = self.dynamic_gate(conf)
-
-        if residual > gate and conf < CONF_REACQUIRE:
-            return self.mark_missed(dt_ms)
-
-        # 只输出当前帧的原始测量；像素速度是相邻有效帧的差分观测量。
-        sample_dt_ms = max(dt_ms, self.lost_ms + dt_ms)
-        dt_s = clamp(sample_dt_ms / 1000.0, 0.001, 0.250)
-        self.vx = clamp(residual_x / dt_s, -32768.0, 32767.0)
-        self.vy = clamp(residual_y / dt_s, -32768.0, 32767.0)
         self.x = mx
         self.y = my
         self.r = mr
-
-        self.x = clamp(self.x, 0.0, SENSOR_WIDTH - 1.0)
-        self.y = clamp(self.y, 0.0, SENSOR_HEIGHT - 1.0)
-        self.valid = True
         self.lost_ms = 0
-        self.last_fresh_ms = now_ms
         self.last_area = blob.area()
         self.last_conf = conf
-        return True
 
-    def mark_missed(self, dt_ms):
+        if self.fusion_ready():
+            measurement = self.fused_measurement(now_ms)
+            if measurement is not None:
+                self.apply_fused_measurement(measurement, now_ms, True)
+                return True
+
+        self.valid = was_valid
+        return was_valid
+
+    def mark_missed(self, dt_ms, now_ms):
         self.lost_ms += dt_ms
+        if (self.valid and self.fusion_ready() and
+                self.fusion_frame_id - self.fusion_last_raw_frame <=
+                FUSION_MAX_MISSED_FRAMES):
+            measurement = self.fused_measurement(now_ms)
+            if measurement is not None and measurement[4] >= CONF_ACCEPT:
+                self.apply_fused_measurement(measurement, now_ms, False)
+                return True
+
         self.valid = False
         if self.lost_ms > LOST_TIMEOUT_MS:
             self.vx = 0.0
             self.vy = 0.0
-            self.pending_count = 0
+            self.reset_fusion()
         return False
 
     def output_xy(self):
@@ -802,7 +935,7 @@ def main():
             use_full = (frame_id % ROI_FULL_SCAN_EVERY == 0) or (not tracker.has_history())
             roi = None
             if not use_full:
-                half = ROI_HALF_TRACK
+                half = tracking_roi_half(tracker)
                 cx_roi, cy_roi = tracker.output_xy()
                 roi = roi_around(cx_roi, cy_roi, half)
 

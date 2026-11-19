@@ -2,6 +2,7 @@
 #include "usart.h"
 #include "main.h"
 #include <string.h>
+//我希望置信度大于52才向stm32端发射信息，t_go有什么用
 
 extern DMA_HandleTypeDef hdma_usart2_rx;
 

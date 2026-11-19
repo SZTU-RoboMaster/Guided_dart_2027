@@ -23,9 +23,11 @@ static uint32_t g_last_tx_tick = 0;
  *
  *  数据格式 (一次 snprintf 组帧, 以 \r\n 结尾):
  *    PH<n> CX<x> CY<y> S1+<us> S2+<us> S3+<us> S4+<us>
+ *    LYR<rad/s> LPR<rad/s>
  *
  *  例:
  *    PH5 CX156 CY112 S1+1500 S2+1500 S3+1543 S4+1462
+ *    LYR+0.1234 LPR-0.0567
  *
  *  字段说明:
  *    PH      — 飞行阶段索引 0~8, 与 flight_phase_name() 的数组下标一致:
@@ -35,6 +37,7 @@ static uint32_t g_last_tx_tick = 0;
  *              ⚠ 只有 PH>=3 才发得出来 —— 见文末说明。
  *    CX/CY   — 视觉最新帧的目标图像坐标 (px), 取自 vision_link_get_latest()。
  *              尚未收到任何有效帧时为 0。
+ *    LYR/LPR — 补偿后的 LOS 偏航/俯仰角速度 (rad/s), 取自 STM32 控制数据。
  *    S1..S4  — 四个舵机当前实际输出的脉宽 (μs), 由 servo_get_pulse_us()
  *              回读 TIM3/TIM4 的 CCR 得到。中位 1500, 正常行程 ±500
  *              (即 1000~2000), 硬限幅 SERVO_PULSE_MIN/MAX = 500/2500。
@@ -46,11 +49,8 @@ static uint32_t g_last_tx_tick = 0;
  *                "动没动 / 是否回中 / 往哪边饱和" 够用; 想还原内环振荡
  *                波形会混叠, 那得提高发送率或改成机载全速记录。
  *
- *  ⚠ 撞击标志 IM、制导量 (P/Q/R、LY/LP、LYR/LPR、TG、TGO/TA/DF/CF)、视觉
- *    帧率 FPS 和原始 IMU 量都已不在报文里。报文现在只剩飞行阶段、视觉目标
- *    位置 (cx/cy) 和舵机输出。相关变量计算 (如 update_vision_fps() 的帧率
- *    估计、T_go 估计) 均保留, 只是不再发送 —— 需要复核时改回完整格式即可
- *    (旧格式见本文件 send 函数内注释块)。
+ *  ⚠ 撞击标志 IM、制导量 (P/Q/R、LY/LP、TG、TGO/TA/DF/CF)、视觉帧率 FPS
+ *    和原始 IMU 量仍未发送。相关变量计算均保留。
  *
  *  ⚠ 本函数只在 PHASE_STABILIZE 及之后的阶段被调用。dart_control_process()
  *    在 IDLE/ARMED/LAUNCH 三处提前 return, 那条路径走不到发送语句,
@@ -85,32 +85,14 @@ void lora_telemetry_send(void)
   uint16_t pulse_us[4];
   servo_get_pulse_us(pulse_us);
 
-  /* ── 格式化: 只发飞行阶段 + 视觉 cx/cy + 四路舵机脉宽 ── */
+  /* ── 保留原字段顺序，并追加 LOS 角速度供地面分析 ── */
   int len = snprintf(g_tx_buf, sizeof(g_tx_buf),
-                     "PH%d CX%d CY%d S1+%u S2+%u S3+%u S4+%u\r\n",
+                     "PH%d CX%d CY%d S1+%u S2+%u S3+%u S4+%u ",
                      (int)dd->phase,
                      (int)cx, (int)cy,
                      (unsigned)pulse_us[0], (unsigned)pulse_us[1],
                      (unsigned)pulse_us[2], (unsigned)pulse_us[3]);
 
-  /* 旧报文格式保留备查 (相关变量计算过程均保留, 仅发送内容裁剪):
-   *   FPS%.2f —— 视觉帧率 (Hz)。vision_fps 字段仍在 dart_control.c 的
-   *              update_vision_fps() 中持续计算, 只是不再进遥测报文。
-   *   PH/IM/P/Q/R/LY/LP/LYR/LPR/TG/S1~S4 —— 完整飞行遥测, 见下注释块。 */
-  /*
-  int len = snprintf(g_tx_buf, sizeof(g_tx_buf),
-                     "PH%d IM%d P%+.3f Q%+.3f R%+.3f "
-                     "LY%+.4f LP%+.4f LYR%+.4f LPR%+.4f TG%.3f "
-                     "S1+%u S2+%u S3+%u S4+%u\r\n",
-                     (int)dd->phase,
-                     dd->impact_detected ? 1 : 0,
-                     (double)dd->p, (double)dd->q, (double)dd->r,
-                     (double)dd->los_yaw, (double)dd->los_pitch,
-                     (double)dd->los_yaw_rate, (double)dd->los_pitch_rate,
-                     (double)dd->tgo_s,
-                     (unsigned)pulse_us[0], (unsigned)pulse_us[1],
-                     (unsigned)pulse_us[2], (unsigned)pulse_us[3]);
-  */
 
   /* ── DMA 发送 (非阻塞) ── */
   HAL_UART_Transmit_DMA(&huart1, (uint8_t *)g_tx_buf, len);

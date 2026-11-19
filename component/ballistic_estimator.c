@@ -171,8 +171,10 @@ bool ballistic_estimator_update(ballistic_estimator_t *estimator,
     mat3_mul_vec3(rotation, accel_body, estimator->accel_nav);
     estimator->linear_accel_nav[0] = estimator->accel_nav[0];
     estimator->linear_accel_nav[1] = estimator->accel_nav[1];
+    /* AHRS 约定导航系重力方向为 -Z；静止时 accel_nav[2] ≈ -g。
+     * 线性加速度应从比力中扣除重力向量，即此处加回 +g。 */
     estimator->linear_accel_nav[2] = estimator->accel_nav[2]
-                                   - DART_BALLISTIC_GRAVITY_MPS2;
+                                   + DART_BALLISTIC_GRAVITY_MPS2;
 
     const float accel_alpha = clampf(DART_BALLISTIC_ACCEL_LPF_ALPHA, 0.0f, 1.0f);
     if (!estimator->accel_filter_ready) {

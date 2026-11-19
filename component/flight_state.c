@@ -42,7 +42,7 @@ void flight_state_update(flight_state_t *fs, float accel_mag, float dt)
         return;
     }
     if (flight_state_is_flying(fs)
-        && fs->flight_time_s > 2.0f
+        && fs->flight_time_s > DART_IMPACT_BLANKING_S
         && accel_mag > DART_IMPACT_ACCEL_MPS2) {
         fs->impact_detected = true;
         set_phase(fs, PHASE_END);
