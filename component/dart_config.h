@@ -217,6 +217,7 @@
 #define DART_AHRS_ACCEL_MIN_G           0.86f
 #define DART_AHRS_ACCEL_MAX_G           1.14f
 #define DART_AHRS_INFLIGHT_ACCEL_WEIGHT 0.01f
+#define DART_AHRS_STATIONARY_GYRO_MAX_RAD_S 0.08f
 
 /* 发射与状态判定阈值。 */
 #define DART_LAUNCH_ACCEL_MPS2          24.4f

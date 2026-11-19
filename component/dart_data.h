@@ -54,6 +54,11 @@ typedef struct {
     float q;                     /* 俯仰角速度 */
     float r;                     /* 偏航角速度 */
 
+    /* 角加速度，使用角速度差分并经过低通滤波，单位 rad/s²。 */
+    float p_accel;
+    float q_accel;
+    float r_accel;
+
     /* 视觉制导量（LOS：视线），角度单位 rad，角速度单位 rad/s */
     float los_yaw;               /* 补偿后的 LOS 偏航角 */
     float los_pitch;             /* 补偿后的 LOS 俯仰角 */

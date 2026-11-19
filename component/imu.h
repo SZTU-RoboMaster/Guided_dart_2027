@@ -4,7 +4,7 @@
  *
  *          参考: Guided_DartV1.0/component/imu.c
  *          芯片: ICM-45686, WHO_AM_I = 0xE9
- *          陀螺: ±1000dps, ODR 1600Hz
+ *          陀螺: ±2000dps, ODR 1600Hz
  *          加计: ±16g, ODR 1600Hz
  */
 
@@ -21,9 +21,13 @@ typedef struct {
 } imu_data_t;
 
 void imu_init(void);
+/* 返回传感器自检是否通过；失败时允许通信服务继续运行。 */
+bool imu_is_available(void);
 bool imu_read(imu_data_t *out);
 /* 静止检测与零偏校准通过时返回 true，重试耗尽返回 false。 */
 bool imu_calibrate_gyro_bias(void);
 void imu_get_gyro_bias(float *bx, float *by, float *bz);
+void imu_set_gyro_bias(float bx, float by, float bz);
+bool imu_gyro_bias_valid(void);
 
 #endif /* IMU_H__ */

@@ -23,6 +23,11 @@ void rate_control_update(rate_controller_t *rc,
                          float p_cmd, float q_cmd, float r_cmd,
                          float p_meas, float q_meas, float r_meas,
                          float *mx, float *my, float *mz);
+
+/* 获取当前低通后的角加速度，单位为 rad/s²。 */
+void rate_control_get_accel(const rate_controller_t *rc,
+                            float *p_accel, float *q_accel, float *r_accel);
+
 void rate_control_reset(rate_controller_t *rc);
 
 #endif

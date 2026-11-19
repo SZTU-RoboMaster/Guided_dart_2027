@@ -51,7 +51,7 @@ endif ()
 
 include_directories(Core/Inc USB_Device/App USB_Device/Target Drivers/STM32G4xx_HAL_Driver/Inc Drivers/STM32G4xx_HAL_Driver/Inc/Legacy Middlewares/ST/STM32_USB_Device_Library/Core/Inc Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc Drivers/CMSIS/Device/ST/STM32G4xx/Include Drivers/CMSIS/Include component)
 
-add_definitions(-DDEBUG -DUSE_HAL_DRIVER -DSTM32G431xx)
+add_definitions(-DDEBUG -DUSE_HAL_DRIVER -DSTM32G431xx -DUSER_VECT_TAB_ADDRESS)
 
 file(GLOB_RECURSE SOURCES "USB_Device/*.*" "Core/*.*" "Middlewares/*.*" "Drivers/*.*")
 
@@ -61,7 +61,7 @@ add_link_options(-Wl,-gc-sections,--print-memory-usage,-Map=${PROJECT_BINARY_DIR
 add_link_options(-mcpu=cortex-m4 -mthumb -mthumb-interwork)
 add_link_options(-T ${LINKER_SCRIPT})
 
-add_executable(${PROJECT_NAME}.elf ${SOURCES} ${LINKER_SCRIPT}
+set(COMPONENT_SOURCES
         component/imu.c
         component/imu.h
         component/guidance.h
@@ -82,15 +82,34 @@ add_executable(${PROJECT_NAME}.elf ${SOURCES} ${LINKER_SCRIPT}
         component/ahrs.h
         component/dart_control.c
         component/dart_control.h
+        component/app_runtime.c
+        component/app_runtime.h
         component/dart_data.h
         component/dart_config.h
         component/vision_protocol.h
         component/vision_link.c
         component/vision_link.h
         component/component.h
+        component/lora_protocol.c
+        component/lora_protocol.h
+        component/lora_update.c
+        component/lora_update.h
         component/lora_telemetry.c
         component/lora_telemetry.h
+        component/lora_param.c
+        component/lora_param.h
+        component/lora_runtime_config.c
+        component/lora_runtime_config.h
+        component/external_flash.c
+        component/external_flash.h
+        component/imu_calibration.c
+        component/imu_calibration.h
+        component/imu_log.c
+        component/imu_log.h
 )
+
+add_executable(${PROJECT_NAME}.elf ${SOURCES} ${LINKER_SCRIPT}
+        ${COMPONENT_SOURCES})
 
 set(HEX_FILE ${PROJECT_BINARY_DIR}/${PROJECT_NAME}.hex)
 set(BIN_FILE ${PROJECT_BINARY_DIR}/${PROJECT_NAME}.bin)

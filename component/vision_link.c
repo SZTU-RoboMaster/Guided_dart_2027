@@ -1,4 +1,5 @@
 #include "vision_link.h"
+#include "lora_update.h"
 #include "usart.h"
 #include "main.h"
 #include <string.h>
@@ -183,6 +184,10 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t size)
 
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
+  if (huart->Instance == USART1) {
+    lora_update_uart_error();
+    return;
+  }
   if (huart->Instance != USART2) return;
   stats.uart_errors++;
   stats.last_uart_error = huart->ErrorCode;
