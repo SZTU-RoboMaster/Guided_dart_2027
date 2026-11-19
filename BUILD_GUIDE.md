@@ -2,6 +2,10 @@
 
 本文件只维护固件编译和 ST-Link 烧录命令；上位机打包不属于本入口。
 
+仓库根目录包含完整 App 源码，Bootloader 复用其中的 LoRa 协议和外挂 Flash 驱动；提交时须同时保留 `Core/`、`component/`、`.ioc` 和链接脚本。旧本地 `Guided_dart_2027_ota` 目录通过 `app` 联接复用此 App，仍可运行原构建命令。
+
+若编译提示 `version control conflict marker in file`，应先完成 Git 合并或 rebase，清除源码中的冲突标记再编译。由此引发的类型未定义和宏重复定义会随冲突解决一并消失。
+
 ## 编译命令
 
 ```powershell
