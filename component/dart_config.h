@@ -163,12 +163,13 @@
 #define DART_AHRS_ACCEL_MIN_G           0.86f
 #define DART_AHRS_ACCEL_MAX_G           1.14f
 #define DART_AHRS_INFLIGHT_ACCEL_WEIGHT 0.01f
+#define DART_AHRS_STATIONARY_GYRO_MAX_RAD_S 0.08f
 
 /* 发射与状态判定阈值。 */
 #define DART_LAUNCH_ACCEL_MPS2          24.4f
 #define DART_LAUNCH_CONFIRM_S           0.008f
 #define DART_LAUNCH_HOLDOFF_S           0.010f
-#define DART_IMPACT_ACCEL_MPS2          34.0f /* ICM 配置量程为正负 4 g */
+#define DART_IMPACT_ACCEL_MPS2          34.0f /* ICM 配置量程为正负 8 g */
 #define DART_IMPACT_BLANKING_S          2.0f
 #define DART_MAX_FLIGHT_TIME_S          420.0f
 

@@ -11,12 +11,12 @@
   *
   * This software is licensed under terms that can be found in the LICENSE file
   * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
+  * If no LICENSE file codmes with this software, it is provided AS-IS.
   *
   ******************************************************************************
   */
 /* USER CODE END Header */
-/* Includes ------------------------------------------------------------------*/
+/* Includes ----------------------------------------------------------------*/
 #include "main.h"
 #include "dma.h"
 #include "spi.h"
@@ -27,7 +27,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "component.h"
+#include "app_runtime.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -96,6 +96,7 @@ int main(void)
   MX_GPIO_Init();
   MX_DMA_Init();
   MX_SPI1_Init();
+  MX_SPI2_Init();
   MX_TIM3_Init();
   MX_USB_Device_Init();
   MX_USART1_UART_Init();
@@ -105,7 +106,7 @@ int main(void)
   MX_TIM15_Init();
   MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
-  dart_control_init();   /* 内部已调用 vision_link_init() */
+  app_runtime_init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -115,7 +116,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    dart_control_process();
+    app_runtime_process();
   }
   /* USER CODE END 3 */
 }

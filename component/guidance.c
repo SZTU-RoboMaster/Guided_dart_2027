@@ -1,5 +1,6 @@
 #include "guidance.h"
 #include "dart_config.h"
+#include "lora_runtime_config.h"
 #include <math.h>
 #include <string.h>
 
@@ -122,6 +123,7 @@ bool guidance_update(guidance_t *g,
         || !vision_frame_is_valid(frame)) return false;
 
     memset(out, 0, sizeof(*out));
+    const lora_runtime_config_t *runtime = lora_runtime_config_get();
     const float dt = clampf(frame_dt_s, 0.008f, 0.080f);
     const float total_delay = DART_CAMERA_PIPELINE_DELAY_S
                             + DART_SERVO_DELAY_S
@@ -147,8 +149,8 @@ bool guidance_update(guidance_t *g,
     const float xdb = c * xd - s * yd;
     const float ydb = s * xd + c * yd;
 
-    const float yaw_meas = atan2f(xb, 1.0f) + DART_CAMERA_YAW_OFFSET_RAD;
-    const float pitch_meas = atan2f(yb, 1.0f) + DART_CAMERA_PITCH_OFFSET_RAD;
+    const float yaw_meas = atan2f(xb, 1.0f) + runtime->camera_yaw_offset_rad;
+    const float pitch_meas = atan2f(yb, 1.0f) + runtime->camera_pitch_offset_rad;
     /* 从视觉角速度中扣除镖体自身转动，得到惯性系 LOS 角速度。
      * p/q/r 必须是完成轴映射和陀螺零偏校准后的机体系角速度。 */
     const float yaw_rate_meas = xdb / (1.0f + xb * xb)
@@ -215,8 +217,8 @@ bool guidance_update(guidance_t *g,
                               * (pitch_lam + pitch_lam_d * total_delay);
 
     /* 比例导引主导项: r_cmd ≈ N·λ̇ (镖接近慢速目标时 V_c≈V) */
-    const float yaw_pn = DART_GUIDANCE_NAV_RATIO * yaw_lam_d;
-    const float pitch_pn = DART_GUIDANCE_NAV_RATIO * pitch_lam_d;
+    const float yaw_pn = runtime->guidance_nav_ratio * yaw_lam_d;
+    const float pitch_pn = runtime->guidance_nav_ratio * pitch_lam_d;
 
     /* 速度方向反馈只补偿速度相对机体的偏角。
      * 目标相对速度方向的误差为 LOS - track，其中 LOS 部分已经由
@@ -291,11 +293,11 @@ bool guidance_update(guidance_t *g,
     out->q_cmd = DART_GUIDANCE_PITCH_SIGN * confidence_scale
                * (pitch_capture + pitch_pn + pitch_feed + pitch_velocity_feedback)
                /* 俯仰配平偏置: 独立叠加, 不随 T_go 衰减、不被置信度缩放 */
-               + DART_GUIDANCE_PITCH_SIGN * DART_GUIDANCE_PITCH_BIAS_RATE;
-    out->q_cmd = clampf(out->q_cmd, -DART_GUIDANCE_RATE_LIMIT,
-                                      DART_GUIDANCE_RATE_LIMIT);
-    out->r_cmd = clampf(out->r_cmd, -DART_GUIDANCE_RATE_LIMIT,
-                                      DART_GUIDANCE_RATE_LIMIT);
+               + DART_GUIDANCE_PITCH_SIGN * runtime->guidance_pitch_bias_rate;
+    out->q_cmd = clampf(out->q_cmd, -runtime->guidance_rate_limit,
+                                      runtime->guidance_rate_limit);
+    out->r_cmd = clampf(out->r_cmd, -runtime->guidance_rate_limit,
+                                      runtime->guidance_rate_limit);
     out->los_yaw = yaw_lam;
     out->los_pitch = pitch_lam;
     out->los_yaw_rate = yaw_lam_d;
