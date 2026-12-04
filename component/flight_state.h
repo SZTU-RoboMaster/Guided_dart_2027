@@ -5,15 +5,15 @@
 #include <stdint.h>
 
 typedef enum {
-    PHASE_IDLE = 0,
-    PHASE_ARMED,
-    PHASE_LAUNCH,
-    PHASE_STABILIZE,
-    PHASE_ACQUIRE,
-    PHASE_GUIDE,
-    PHASE_COAST,
-    PHASE_FAILSAFE,
-    PHASE_END
+    PHASE_IDLE = 0,       //
+    PHASE_ARMED,          //等待发射，舵机保持中位
+    PHASE_LAUNCH,         //加速度触发阈值后进入短暂屏蔽状态
+    PHASE_STABILIZE,      //自稳状态
+    PHASE_ACQUIRE,        //收到合格帧后，多帧确认
+    PHASE_GUIDE,          //视觉制导
+    PHASE_COAST,          //短时丢失目标，衰减状态
+    PHASE_FAILSAFE,       //长时丢失目标，停止追踪
+    PHASE_END             //撞击触发停止阈值
 } flight_phase_t;
 
 typedef struct {

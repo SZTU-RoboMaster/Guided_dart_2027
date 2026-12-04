@@ -25,7 +25,7 @@ static dart_data_t data;
 static guidance_output_t last_guidance;
 
 /* 捕获时刻锁存 (本次飞行只记一次, GUIDE/COAST 往返不重记)。
- * 用于回填 DART_GUIDANCE_NEAR_TGO_S / FAR_TGO_S 和 ca_get_T_go_weights 阈值。
+ * 用于复核捕获项衰减区间和反比增益的参考时间。
  * 两个锁存分开: TA 对应该帧制导律实际用的 t_go, DF 记录第一个真正量到
  * 距离的帧 —— 捕获首帧目标太小, 距离通常是不可用的。 */
 static bool tgo_acquire_latched;
@@ -150,11 +150,16 @@ static void stabilization_command(float *p_cmd, float *q_cmd, float *r_cmd)
 
 dart_status_t dart_control_init(void)
 {
+  ready = false;
     memset(&data, 0, sizeof(data));
     memset(&last_guidance, 0, sizeof(last_guidance));
     servo_init();
     imu_init();
-    imu_calibrate_gyro_bias();
+  /* 未通过静止校准时保留启动偏转，不回中表示就绪。 */
+  if (!imu_calibrate_gyro_bias()) {
+    status = DART_ERR_IMU_CALIBRATION;
+    return status;
+  }
     ahrs_init(&ahrs, DART_AHRS_KP_GROUND, DART_AHRS_KI_GROUND,
               DART_CONTROL_DT);
     ballistic_estimator_init(&ballistic_estimator);
@@ -189,9 +194,14 @@ dart_status_t dart_control_init(void)
     last_vision_fps_capture_ms = 0U;
     last_vision_fps_rx_tick_ms = 0U;
     have_vision_fps_sample = false;
-    ready = true;
     status = DART_OK;
-    HAL_TIM_Base_Start_IT(&htim2);
+  if (HAL_TIM_Base_Start_IT(&htim2) != HAL_OK) {
+    status = DART_ERR_CONTROL_START;
+    return status;
+  }
+  /* 本地初始化、IMU 校准和姿态预热完成，回中后再允许控制周期运行。 */
+  servo_all_center();
+  ready = true;
     return status;
 }
 
@@ -258,14 +268,9 @@ static void imu_fallback_output(void)
     my = 0.0f;
     mz = 0.0f;
 
-    /* t_go 沿用上一帧制导值: 它只影响滚转力矩在四片舵面间的分配
-     * (ca_get_T_go_weights), 不影响弹道。 */
-    const float tgo_s = last_guidance.t_go_s > 0.0f
-                      ? last_guidance.t_go_s : 1.5f;
-
     float delta[CA_NUM_SERVOS];
     bool saturated;
-    ca_allocate(&allocator, mx, my, mz, data.V_est, tgo_s, delta, &saturated);
+    ca_allocate(&allocator, mx, my, mz, data.V_est, delta, &saturated);
     servo_set_all_delta(delta);
     (void)saturated;
 }
@@ -408,12 +413,20 @@ void dart_control_process(void)
                                   data.track_yaw_rad, data.track_pitch_rad,
                                   data.ballistic_valid,
                                   data.flight_time_s,
-                                  frame_dt_s, vision_age_ms,
+                                  frame_dt_s, vision_age_ms, HAL_GetTick(),
                                   &last_guidance);
             guidance_fresh = true;
         } else {
+#if DART_GUIDANCE_COAST_MODE == 1
+            guidance_predict_hold(&guidance, data.flight_roll,
+                                  data.p, data.q, data.r,
+                                  data.track_yaw_rad, data.track_pitch_rad,
+                                  data.ballistic_valid, target_age_ms,
+                                  HAL_GetTick(), &last_guidance);
+#else
             guidance_hold(&guidance, data.flight_roll, target_age_ms,
                           &last_guidance);
+#endif
         }
         p_cmd = last_guidance.p_cmd;
         q_cmd = last_guidance.q_cmd;
@@ -421,8 +434,16 @@ void dart_control_process(void)
         tgo_s = last_guidance.t_go_s;
         break;
     case PHASE_COAST:
+#if DART_GUIDANCE_COAST_MODE == 1
+        guidance_predict_hold(&guidance, data.flight_roll,
+                              data.p, data.q, data.r,
+                              data.track_yaw_rad, data.track_pitch_rad,
+                              data.ballistic_valid, target_age_ms,
+                              HAL_GetTick(), &last_guidance);
+#else
         guidance_hold(&guidance, data.flight_roll, target_age_ms,
                       &last_guidance);
+#endif
         p_cmd = last_guidance.p_cmd;
         q_cmd = last_guidance.q_cmd;
         r_cmd = last_guidance.r_cmd;
@@ -438,7 +459,14 @@ void dart_control_process(void)
         return;
     }
 
-    data.tgo_s = tgo_s;
+  /* 每周期从制导基础指令计算，避免在相邻视觉帧之间重复累乘增益。
+   * 自稳、捕获和失效保护阶段保持各自原有的指令与阻尼行为。 */
+  if (flight_state.phase == PHASE_GUIDE || flight_state.phase == PHASE_COAST) {
+    guidance_apply_tgo_gain(tgo_s, &q_cmd, &r_cmd);
+  }
+
+  data.tgo_s = tgo_s;
+  data.q_cmd = q_cmd;
     data.los_yaw = last_guidance.los_yaw;
     data.los_pitch = last_guidance.los_pitch;
     data.los_yaw_rate = last_guidance.los_yaw_rate;
@@ -474,7 +502,7 @@ void dart_control_process(void)
     
     float delta[CA_NUM_SERVOS];
     bool saturated;
-    ca_allocate(&allocator, mx, my, mz, data.V_est, tgo_s,
+    ca_allocate(&allocator, mx, my, mz, data.V_est,
                 delta, &saturated);
     servo_set_all_delta(delta);
     lora_telemetry_send();
