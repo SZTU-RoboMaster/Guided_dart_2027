@@ -124,17 +124,13 @@
 | `DART_GUIDANCE_FILTER_ACC_LIMIT` | 3.0 | `dart_config.h:103` | 数据调参 | λ̈ 限幅（rad/s²）。物理峰值 0.29，噪声 σ 0.05~0.13 |
 | `DART_GUIDANCE_FILTER_RATE_TAU_S` | 0.093 | `dart_config.h:111` | 数据调参 | λ̇ 低通**时间常数**，帧率变化时带宽不变 |
 | `DART_GUIDANCE_FILTER_DD_TAU_S` | 0.205 | `dart_config.h:115` | 数据调参 | λ̈ 差分低通时间常数。**停止瞬态反向过冲时增它** |
-| `DART_GUIDANCE_TGO_EST_MIN_S` / `EST_MAX_S` | 0.03 / 2.3 s | `dart_config.h` | 飞行调参 | 新帧估计、模型兜底、普通保持和预测保持共用的 `T_go` 范围 |
-| `DART_GUIDANCE_NEAR_TGO_S` / `FAR_TGO_S` | 0.30 / 0.90 | `dart_config.h` | 飞行调参 | 仅在 `CAPTURE_DECAY_ENABLE=1` 时调度捕获项，不限制 `T_go` |
+| `DART_GUIDANCE_NEAR_TGO_S` / `FAR_TGO_S` | 0.30 / 0.90 | `dart_config.h:121-122` | 飞行调参 | 按实测 `TA` 回填：`FAR ≈ TA`、`NEAR ≈ 0.3~0.4·TA` |
 | `DART_GUIDANCE_RATE_LIMIT` | 3.5 | `dart_config.h:125` | 闭环调参 | 避免外环要求超过内环与舵机能力；本任务仅用到 12% |
 | `DART_GUIDANCE_ROLL_KP` | 1.4 | `dart_config.h:128` | 闭环调参 | 制导段滚转保持。**与自稳段的 1.2 是两个旋钮** |
 | `DART_GUIDANCE_ROLL_RATE_LIMIT` | 2.5 | `dart_config.h:129` | 闭环调参 | 制导段滚转指令限幅 |
-| `DART_GUIDANCE_PITCH_BIAS_RATE` | 0.0 | `dart_config.h` | 命中调参 | **最后调**。基础偏置也随整条指令乘反比增益；增益改变后重新验证 |
+| `DART_GUIDANCE_PITCH_BIAS_RATE` | 0.0 | `dart_config.h:59` | 命中调参 | **最后调**。初值 `dq ≈ −2·N·e/(V·t_go²)`；灵敏度含 `t_go²` |
 | `DART_GUIDANCE_ISMCG_*`（7 个） | 见文件 | `dart_config.h:81-87` | 通常固定 | 仅 `MODE_ISMCG = 1` 时生效 |
-| `DART_GUIDANCE_TGO_PITCH_REFERENCE_S` / `TGO_YAW_REFERENCE_S` | 各 1.0 s | `dart_config.h` | 闭环调参 | 两轴独立参考时间；增大某轴参考时间会提高该轴未限幅时的倍率 |
-| `DART_GUIDANCE_TGO_MIN_S` | 0.05 s | `dart_config.h` | 通常固定 | 反比增益的分母下限，防止除零；与 `TGO_EST_MIN_S` 不同 |
-| `DART_GUIDANCE_TGO_PITCH_GAIN_MAX` / `TGO_YAW_GAIN_MAX` | 各 3.0 | `dart_config.h` | 闭环调参 | 两轴独立最大倍率；角速度、力矩和舵面仍各有限幅 |
-| `DART_CA_ROLL/PITCH/YAW_WEIGHT` | 0.3 / 1.5 / 5.0 | `dart_config.h` | 分配调参 | 固定分配误差权重，不再按 `t_go` 分档，也不直接倍乘指令 |
+| `ca_get_T_go_weights` 四档阈值 | `>3.0 / >1.5 / >0.5 / else` | `control_allocation.c:74-97` | 飞行调参 | 按 `TA` 归一化重映射；**因 B 正交，实际只通过正则项起作用** |
 
 ### 1.7 飞行状态机与发射判定层
 
@@ -163,12 +159,6 @@
 | `DART_GUIDANCE_VELOCITY_YAW_GAIN` | 0.80 | `dart_config.h` | 飞行调参 | 速度偏航角到 `r_cmd` 的增益，单位 `(rad/s)/rad` |
 | `DART_GUIDANCE_VELOCITY_PITCH_GAIN` | 0.80 | `dart_config.h` | 飞行调参 | 速度俯仰角到 `q_cmd` 的增益，单位 `(rad/s)/rad` |
 | `DART_GUIDANCE_VELOCITY_ERROR_LIMIT_RAD` | 0.50 | `dart_config.h` | 通常固定 | 速度方向异常时的单轴误差限幅 |
-| `DART_GUIDANCE_COAST_MODE` | 0 | `dart_config.h` | 对照测试 | 0=原末条指令保持衰减；1=短时 LOS 预测保持，预测超时或误差界限超限后输出零横向指令 |
-| `DART_GUIDANCE_PREDICT_HOLD_MAX_MS` | 120 ms | `dart_config.h` | 数据调参 | 预测最长时长；不得超过可验证的视觉失联窗口 |
-| `DART_GUIDANCE_PREDICT_MAX_STEP_MS` | 20 ms | `dart_config.h` | 通常固定 | 控制处理间隔异常时立即退出预测 |
-| `DART_GUIDANCE_PREDICT_RATE_UNCERTAINTY_RAD_S` | 0.15 | `dart_config.h` | 数据调参 | 预测误差界限中的角速度不确定度增长项 |
-| `DART_GUIDANCE_PREDICT_ACCEL_UNCERTAINTY_RAD_S2` | 1.00 | `dart_config.h` | 数据调参 | 预测误差界限中的角加速度不确定度增长项 |
-| `DART_GUIDANCE_PREDICT_UNCERTAINTY_LIMIT_RAD` | 0.05 | `dart_config.h` | 数据调参 | 误差上界达到该值时停止预测并转为横向阻尼 |
 | `DART_BALLISTIC_GRAVITY_MPS2` | 9.80665 | `dart_config.h:182` | 通常固定 | 标准常数，不通过飞行调参 |
 
 > 弹道估计器输出的速度方向相对机体偏角现在会进入制导，补偿“相机对准目标但
@@ -226,7 +216,7 @@
 | --- | --- |
 | `DART_V_LAUNCH_MPS` / `DART_V_TAU_S` | 约束 `∫₀² V dt = DART_TARGET_RANGE_M` |
 | `DART_GUIDANCE_NEAR_TGO_S` / `FAR_TGO_S` | 由捕获距离与 `V_est` 推算 |
-| 两轴的 `TGO_*_REFERENCE_S` / `TGO_*_GAIN_MAX` | 按实际 `t_go` 范围与各轴闭环响应验证反比增益和限幅 |
+| `ca_get_T_go_weights` 四档阈值 | 按实测 `TA` 归一化重映射 |
 | `DART_GUIDANCE_PITCH_BIAS_RATE` | 灵敏度含 `t_go²`，**固定偏置只能适配一种交战几何** |
 | `DART_Q_NOMINAL_SPEED_MPS` | 与 `V_est` 耦合，`q_scale = (V_est/15)²` |
 
@@ -240,7 +230,7 @@
 
 1. **`DART_V_LAUNCH_MPS` = 18.0 / `DART_V_TAU_S` = 3.8 与 25 m / 2 s 剖面不自洽**
    ——该模型预测 2 s 行程 28.0 m（偏高 3 m）。误差会污染 `t_go` 的**每一个**
-   相关环节（可选的 `cap_w` 衰减、指令反比增益，以及按速度平方缩放的 `q_scale`）。在速度曲线
+   消费者（`cap_w`、`ca_get_T_go_weights`、`q_scale` 按平方放大）。在速度曲线
    实测前，临时取 `V_LAUNCH` = 16.1（保持 τ）或 τ = 2.56（保持 V₀）。
    **不要继续试凑 `V_LAUNCH`。** 见 `04` 第 5.1 节。
 2. **`my = 0.0f` 在 STABILIZE/ACQUIRE 抹掉俯仰全部角速度阻尼**

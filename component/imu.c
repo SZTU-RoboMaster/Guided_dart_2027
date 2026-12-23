@@ -423,7 +423,7 @@ bool imu_read(imu_data_t *out)
 #define CALIB_RETRY_MS    200
 #define CALIB_MAX_RETRIES 10
 
-bool imu_calibrate_gyro_bias(void)
+void imu_calibrate_gyro_bias(void)
 {
     /* ── 1. 等待传感器内部稳定 ── */
     HAL_Delay(1000);
@@ -491,7 +491,6 @@ bool imu_calibrate_gyro_bias(void)
         gyro_bias_y = 0.0f;
         gyro_bias_z = 0.0f;
     }
-  return done;
 }
 
 void imu_get_gyro_bias(float *bx, float *by, float *bz)

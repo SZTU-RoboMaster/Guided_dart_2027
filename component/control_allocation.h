@@ -5,28 +5,27 @@
  *          问题: X 翼面构型, 4 个舵面 → 3 轴力矩
  *               M = B × δ    (3 = 3×4 × 4)
  *
- *          4 个舵面产生 3 轴力矩。先计算正则化加权伪逆解，
- *          再对每个舵面分别施加位置和速率限幅。
+ *          4 个舵面产生 3 轴力矩 — 冗余 → 需要在约束下求最优解
  *
  *          求解 (加权伪逆):
- *            B̃ = sqrt(Wm) · B_q
- *            δ = B̃^T · (B̃ B̃^T + λI)^(-1) · sqrt(Wm) · M_cmd
- *          位置和速率限幅在伪逆求解之后执行；当前没有饱和后重分配。
- *          Wu 结构字段目前未参与伪逆计算。
+ *            min  || Wm · (B_q δ − M_cmd) ||² + || Wu · δ ||² + λ ||δ||²
+ *            δ
+ *            s.t.  δ_min ≤ δ ≤ δ_max
+ *                  |δ − δ_last| ≤ rate_limit × dt
  *
  *          B 矩阵 (X 翼面构型 — 初始经验值, 需转台标定):
  *
  *                 滚转    俯仰    偏航
- *            舵面1: +0.5   +0.6   +0.6    (左前翼)
- *            舵面2: +0.5   -0.6   +0.6    (右前翼)
- *            舵面3: +0.5   +0.6   -0.6    (左后翼)
- *            舵面4: +0.5   -0.6   -0.6    (右后翼)
+ *            舵面1: -0.5   +0.6   +0.6    (左前翼)
+ *            舵面2: -0.5   -0.6   +0.6    (右前翼)
+ *            舵面3: -0.5   +0.6   -0.6    (左后翼)
+ *            舵面4: -0.5   -0.6   -0.6    (右后翼)
  *
  *          关键特性:
  *            - 动压缩放: B_q = B × (½ρV² / q_nominal)
- *            - 死区逆补偿: 对小舵偏进行配置的偏移补偿
- *            - 固定控制轴误差权重，由 DART_CA_*_WEIGHT 配置
- *            - 伪逆解算后执行舵面位置与速率限幅
+ *            - 死区逆补偿: 在小指令上叠加偏移量, 确保舵机实际动作
+ *            - 控制轴优先级：偏航/俯仰 > 滚转（末端阶段）
+ *            - 舵面饱和重分配：优先削减滚转控制量
  */
 
 #ifndef CONTROL_ALLOCATION_H__
@@ -51,7 +50,7 @@ typedef struct {
     /* 标称动压: q_nominal = ½ρV² @ V=15m/s ≈ 137.8 Pa */
     float q_nominal;
 
-    /* 舵面代价参数；当前伪逆计算未使用此字段 */
+    /* 舵面使用代价 Wu (越大越不愿用) */
     float Wu[CA_NUM_SERVOS];
 
     /* 正则化系数 λ */
@@ -74,6 +73,13 @@ typedef struct {
 
     bool  initialized;
 } control_allocator_t;
+
+/* ─── T_go → 控制轴权重映射 ─── */
+typedef struct {
+    float w_roll;
+    float w_pitch;
+    float w_yaw;
+} ca_weights_t;
 
 /* ─── 接口 ─── */
 
@@ -100,16 +106,22 @@ void ca_set_deadband(control_allocator_t *ca,
  * @param ca          分配器实例
  * @param Mx_cmd, My_cmd, Mz_cmd  期望力矩 (归一化, ±1.0)
  * @param V_est       估计速度 (m/s), 用于动压缩放
+ * @param T_go        剩余飞行时间 (s), 用于控制轴权重调度
  * @param delta_out   舵面归一化偏角输出 [-1, +1] × 4
  * @param saturated   输出是否经过饱和限制
  *
- * @note  delta_out 已经过死区逆补偿、位置限幅和速率限幅；限幅后不重分配
+ * @note  delta_out 已包含死区逆补偿和速率限制
  */
 void ca_allocate(control_allocator_t *ca,
                  float Mx_cmd, float My_cmd, float Mz_cmd,
-                 float V_est,
+                 float V_est, float T_go,
                  float delta_out[CA_NUM_SERVOS],
                  bool *saturated);
+
+/**
+ * @brief 根据 T_go 计算控制轴权重
+ */
+void ca_get_T_go_weights(float T_go, ca_weights_t *w);
 
 #ifdef __cplusplus
 }

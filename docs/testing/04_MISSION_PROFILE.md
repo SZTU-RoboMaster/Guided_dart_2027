@@ -123,8 +123,8 @@
 
 注意：`DART_V_LAUNCH_MPS` 已被手工改到 18.0（原 20.0），说明这个值正在被
 反复试凑。**试凑无法收敛——速度曲线必须实测。** 在实测数据出来前，
-`fallback_tgo()` 给出的 `t_go` 不可信，而 `t_go` 驱动指令反比增益，
-开启捕获项衰减时还会驱动 `cap_w`，这些计算都会受影响。
+`fallback_tgo()` 给出的 `t_go` 不可信，而 `t_go` 同时驱动弱追踪项权重和
+`ca_get_T_go_weights`，两者都会被污染。
 
 实施步骤见 [`02_TEST_PROCEDURE.md`](02_TEST_PROCEDURE.md) 第 12 节。
 
@@ -132,8 +132,8 @@
 
 `component/guidance.c` 的 `fallback_tgo()` 内原为字面量 `25.0f`，已提为
 `DART_TARGET_RANGE_M` 并集中到 `dart_config.h` 的任务剖面常量块。
-靶距改动现在只需改一处，但仍需验证两轴的 `TGO_*_REFERENCE_S/TGO_*_GAIN_MAX` 和
-`PITCH_BIAS_RATE`；若开启捕获项衰减，还需验证 `NEAR/FAR_TGO_S`。
+靶距改动现在只需改一处（但仍需同步重标 `NEAR/FAR_TGO_S`、`ca_get_T_go_weights`
+阈值和 `PITCH_BIAS_RATE`——这些是数值耦合，宏替代不了）。
 
 ### 5.3 距离模型必须完成标定
 
@@ -184,22 +184,21 @@
 原设 `NEAR_TGO_S` = 0.70 / `FAR_TGO_S` = 1.80 的问题：`cap_w(0.75) = 0.045`，
 **弱追踪项一出生就基本归零**，`K_CAPTURE` 等于没启用。
 
-保留的捕获项衰减参数如下，仅在 `CAPTURE_DECAY_ENABLE=1` 时生效；当前开关为 0：
+已回填为：
 
 ```c
 #define DART_GUIDANCE_NEAR_TGO_S       0.30f   /* 末端交还纯比例导引 */
 #define DART_GUIDANCE_FAR_TGO_S        0.90f   /* 捕获瞬间追踪项满权 */
 ```
 
-当前两轴分别使用连续指令增益 `g_axis = min(T_ref_axis/max(t_go, T_min), G_max_axis)`，原四档控制分配
-权重已删除。两轴参考时间和最大增益分别配置，默认均为 `T_ref=1.0 s`、`G_max=3.0`，公共 `T_min=0.20 s`；
-例如 `t_go=0.75/0.5/0.2 s` 时增益约为 `1.33/2/3`。
-该增益在 GUIDE/COAST 进入角速度内环前只施加一次，不放大滚转指令。
-固定分配误差权重为滚转 0.3、俯仰 1.5、偏航 5.0，角速度、力矩和舵面限幅继续生效。
+**同类问题：`ca_get_T_go_weights` 的阈值也是按长飞行设的。**
+其分档为 `>3.0` / `>1.5` / `>0.5` / else，而本剖面 `tgo` 从不超过 0.9，
+**前两档永远不会触发**，滚转权重被恒定在 0.3。
 
-> 这些初值需要实测验证。台架跑通任务剖面后（第 7 节 / 第 16 节），
-> 读取当前 `TG/QCMD/Q` 和调试器中的 `TA/DF` 锁存值，验证实际制导窗口内的增益、
-> 饱和与响应。**实测步骤见 [`02_TEST_PROCEDURE.md`](02_TEST_PROCEDURE.md) 第 12.1 节。**
+> 这两处都是**按推算回填**，不是实测。台架跑通任务剖面后（第 7 节 / 第 16 节），
+> 读遥测的 `TA`（首次跑出制导指令瞬间的 `t_go`）和 `DF`（首个有效距离）复核，
+> 并据此决定 `ca_get_T_go_weights` 的阈值是否需要重映射。**实测步骤见
+> [`02_TEST_PROCEDURE.md`](02_TEST_PROCEDURE.md) 第 12.1 节。**
 >
 > 前置条件：**速度模型必须先实测**。`TA = dist / V_est`，V_est 错 10%，
 > `TA` 就错 10%，在速度曲线出来之前 `TA` 不可用作几何真值。
@@ -212,7 +211,7 @@
 | --- | --- | --- |
 | 1 | 12.5 m 视觉捕获与跟踪连续性标定（5.4） | 本任务真正的瓶颈，不通过则制导无法开始 |
 | 2 | 速度模型辨识 + 距离模型标定（5.1、5.3） | `t_go` 正确性的前提 |
-| 3 | `T_go` 反比增益（5.5） | 参考 1.0 s、分母下限 0.20 s、增益上限 3.0，待实测验证 |
+| 3 | `T_go` 调度区间（5.5） | 已按 12.5 m 捕获回填 0.30/0.90，待实测复核 |
 | 4 | 导航比 `DART_GUIDANCE_NAV_RATIO` | 从 3.0 起步，看碰撞航线收敛 |
 | 5 | `DART_GUIDANCE_K_ACCEL_FEED` | 保留 0.3~0.5；λ̈ 遥测确认干净后再定 |
 | 6 | `DART_GUIDANCE_MODE_ISMCG` | **本任务不做 A/B 对比**，保持 0（APN） |
@@ -232,7 +231,7 @@
 **仍然只差数据、代码已就绪的：**
 
 - [ ] 速度曲线辨识（`V_LAUNCH`/`V_TAU`）—— 唯一的硬阻塞
-- [ ] 按实际制导窗口分别验证两轴的 `TGO_*_REFERENCE_S/TGO_*_GAIN_MAX`；开启捕获项衰减时再复核 `NEAR/FAR_TGO_S`
+- [ ] `NEAR_TGO_S`/`FAR_TGO_S` 与 `ca_get_T_go_weights` 阈值按 `TA` 回填
 - [ ] `CONF_STRONG`/`CONF_REACQUIRE`/`DART_VISION_CONF_ACQUIRE` 按 `CF` 回填
 
 ## 7. 台架复现时序

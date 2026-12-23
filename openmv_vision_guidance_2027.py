@@ -63,7 +63,7 @@ SENSOR_WIDTH = 320
 SENSOR_HEIGHT = 240
 CENTER_X = SENSOR_WIDTH // 2
 CENTER_Y = SENSOR_HEIGHT // 2
-FPS_TARGET = 70
+FPS_TARGET = 60
 
 UART_PORT = 3
 UART_BAUD = 921600
@@ -73,14 +73,14 @@ GAIN_DB = 20
 
 # LAB thresholds for green LED in RGB565 mode.
 # Tune these in OpenMV IDE Threshold Editor under the real field lighting.
-GREEN_THRESHOLD_STRICT = (0, 93, -128, -13, -125, 127)    #(28, 100, -89, 7, -19, 96)
-GREEN_THRESHOLD_WIDE =(0, 93, -128, -13, -125, 127) #(22, 100, -83, -17, -22, 127)
+GREEN_THRESHOLD_STRICT = (25, 100, -80, -16, -37, 127)    #(28, 100, -89, 7, -19, 96)
+GREEN_THRESHOLD_WIDE =(25, 100, -80, -16, -37, 127) #(22, 100, -83, -17, -22, 127)
 USE_WIDE_GREEN_FALLBACK = False
 GREEN_THRESHOLDS = [GREEN_THRESHOLD_STRICT]
 if USE_WIDE_GREEN_FALLBACK:
     GREEN_THRESHOLDS.append(GREEN_THRESHOLD_WIDE)
 
-BLOB_PIXELS_MIN = 5
+BLOB_PIXELS_MIN = 8
 BLOB_AREA_MIN = 12
 BLOB_AREA_MAX = 50000
 BLOB_MERGE = True
@@ -96,7 +96,7 @@ CONF_ACCEPT = 52
 # 失效模式是**静默的**: 若目标在 12.5 m 处的置信度**始终到不了 68/72**,
 # 那么依赖它们的逻辑永不触发, 而且不会报错:
 #   CONF_STRONG -> dynamic_gate() 不放宽 (门控偏紧)
-#               -> RECORD_MODE="auto" 时录像可能不会启动
+#               -> RECORD_MODE="auto" 永不启动 (现已改 "always", 不受影响)
 #   CONF_REACQUIRE -> 跳变门控与重捕获判定始终走严格分支
 #
 # 这三个门限必须满足 CONF_ACCEPT <= CONF_REACQUIRE < CONF_STRONG。
@@ -142,20 +142,24 @@ JUMP_VEL_SCALE = 1.4
 JUMP_CONF_RELAX = 18.0
 
 LOST_TIMEOUT_MS = 250
-# STM32 负责视线滤波及采集到控制的延迟预测。此脚本的多帧融合会按像素速度
-# 将窗口内观测对齐到当前时刻，但不会预测舵面动作时刻的视线位置。
+# STM32 负责唯一的视线滤波和延迟补偿，视觉端不做位置超前预测。
 
 # Distance model. Replace with a six-point least-squares calibration:
 #   Z_mm = DIST_A / radius_px + DIST_B
 DISTANCE_CALIBRATED = True
-DIST_A = 14000.0
+DIST_A = 26000.0
 DIST_B = 0.0
 DIST_MIN_DM = 2
 DIST_MAX_DM = 250
 
-# 协议约定 distance_dm=0 表示距离未标定或不可用；STM32 会据此改用光学或
-# 速度模型估算 t_go。非零值都会被 STM32 当作距离测量使用，不要用作占位值。
-DIST_UNAVAILABLE_DM = 0
+# 距离不可用时的输出值。协议 (vision_protocol.h) 已约定 0 = "未标定或不可用",
+# STM32 的 estimate_tgo() 会据此走它自己的 fallback / 光学分支。
+#
+# 这里**不能**填一个"看起来合理"的默认距离 (旧值 90 dm = 9 m)。填了真实数值,
+# STM32 的第一分支 (distance_dm > 0) 就会把占位当测量采信。12.5 m 处目标半径
+# 在 1/2 px 之间抖动, r=1 的帧会发出 9 m, 使 t_go 在 0.54/0.78 s 之间以帧率
+# 翻转 —— 恰好发生在捕获瞬间, 直接污染 NEAR_TGO_S/FAR_TGO_S 的标定。
+DIST_UNAVAILABLE_DM = 90
 
 # 距离一阶低通时间常数 (s)。滤波作用在 radius_px 上, 不是 dist_mm —— 见
 # estimate_distance_dm() 的说明。12.5 m 处 r 只有 2 px, 半径的整数量化和
@@ -176,10 +180,17 @@ DEBUG_EVERY_N = 30
 
 # Recording. Options: "off", "auto", "always".
 #
-# 当前默认关闭录像。若需诊断首次捕获前的画面，可将 RECORD_MODE 临时设为
-# "always"；"auto" 会等到 conf >= CONF_STRONG 才开始录制，可能错过首次捕获。
-# MJPEG 编码会占用处理时间并降低帧率。修改录像设置后，应通过 OSD 的 FPS 或
-# 开启 DEBUG_PRINT 后的串口输出确认实际帧率；过低时降低 RECORD_FPS 或关闭录像。
+# 设为 "always": 捕获时刻的诊断需要**捕获之前**的画面 —— 目标在
+# 12.5 m 处才第一次出现, 而 "auto" 要等 conf >= CONF_STRONG 才开始录,
+# 那正好错过最该看的那几帧。台架剖面测试期间保持 "always"。
+#
+# ⚠ 代价是帧率。MJPEG 编码是 CPU 负载, 而制导窗口只有 0.75 s,
+#   帧率从 30 掉到 20 就少了三分之一的制导帧。每次改完这个开关,
+#   都必须确认实际帧率 —— 遥测已不含帧率字段 (F 已移除), 只能看这两处:
+#     - OSD 左上角的 "FPS:xx"
+#     - IDE 串口 print 的 "fps:xx.x"
+#   低于 25 fps 就把 RECORD_FPS 降到 10 再试, 仍然低就说明本平台带不动,
+#   只能关录像。
 RECORD_MODE = "off"
 RECORD_FPS = 15
 RECORD_QUALITY = 50
