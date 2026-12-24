@@ -22,7 +22,8 @@ typedef struct {
 
 void imu_init(void);
 bool imu_read(imu_data_t *out);
-void imu_calibrate_gyro_bias(void);
+/* 静止检测与零偏校准通过时返回 true，重试耗尽返回 false。 */
+bool imu_calibrate_gyro_bias(void);
 void imu_get_gyro_bias(float *bx, float *by, float *bz);
 
 #endif /* IMU_H__ */

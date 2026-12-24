@@ -4,9 +4,11 @@
  */
 
 #include "lora_telemetry.h"
-#include "dart_data.h"       /* dart_data_get() → phase, impact_detected */
-#include "vision_link.h"     /* vision_link_get_latest() → 视觉 cx/cy */
-#include "servo.h"           /* servo_get_pulse_us() → 四路舵机脉宽 */
+#include "dart_data.h"       /* 同周期飞行阶段、估计速度和 t_go */
+#include "vision_link.h"     /* 最新视觉帧的距离字段 */
+#include "guidance.h"        /* 与控制端共用两轴反比增益计算 */
+/* 恢复下方 PWM 遥测代码时同时启用此头文件。 */
+/* #include "servo.h" */
 #include "usart.h"           /* huart1 */
 #include "main.h"            /* HAL_GetTick */
 #include <stdio.h>           /* snprintf */
@@ -19,42 +21,22 @@ static char  g_tx_buf[384];
 static uint32_t g_last_tx_tick = 0;
 
 /* ═══════════════════════════════════════════════════════════════
- *  lora_telemetry_send — 每 50ms 发送一帧
+ *  lora_telemetry_send — 每 50 ms 最多发送一帧
  *
- *  数据格式 (一次 snprintf 组帧, 以 \r\n 结尾):
- *    PH<n> CX<x> CY<y> S1+<us> S2+<us> S3+<us> S4+<us>
- *    LYR<rad/s> LPR<rad/s>
+ *  当前数据格式没有行结束符，字段之间以空格分隔：
+ *    DIST<dm> PH<n> GP<倍数> GY<倍数> V<m/s> TG<s>
  *
- *  例:
- *    PH5 CX156 CY112 S1+1500 S2+1500 S3+1543 S4+1462
- *    LYR+0.1234 LPR-0.0567
+ *  DIST 为最新 CRC 有效视觉帧的 distance_dm，单位 dm；尚未收到帧时发送 0。
+ *  直接发送原始距离字段，不按目标有效标志或帧龄过滤；0 表示距离不可用，
+ *  丢帧期间可能保留旧距离，TG 则可能来自光学、速度模型或保持推算。
+ *  PH 为飞行阶段索引，V 为估计速度，TG 为本周期使用的 t_go。
  *
- *  字段说明:
- *    PH      — 飞行阶段索引 0~8, 与 flight_phase_name() 的数组下标一致:
- *                0 IDLE    1 ARMED    2 LAUNCH    3 STABILIZE  4 ACQUIRE
- *                5 GUIDE   6 COAST    7 FAILSAFE  8 END
- *              取自 dart_data_get() 快照, 与控制环同拍。
- *              ⚠ 只有 PH>=3 才发得出来 —— 见文末说明。
- *    CX/CY   — 视觉最新帧的目标图像坐标 (px), 取自 vision_link_get_latest()。
- *              尚未收到任何有效帧时为 0。
- *    LYR/LPR — 补偿后的 LOS 偏航/俯仰角速度 (rad/s), 取自 STM32 控制数据。
- *    S1..S4  — 四个舵机当前实际输出的脉宽 (μs), 由 servo_get_pulse_us()
- *              回读 TIM3/TIM4 的 CCR 得到。中位 1500, 正常行程 ±500
- *              (即 1000~2000), 硬限幅 SERVO_PULSE_MIN/MAX = 500/2500。
- *
- *              ⚠ 这是**指令**, 不是舵面实际位置。舵机无位置反馈, 卡死、
- *                堵转、掉电在遥测上完全看不出来 —— 只能说明"驱动到线上
- *                的波形是什么"。
- *              ⚠ 报文 20 Hz 而控制环 200 Hz, 每 10 拍只采到 1 拍。判断
- *                "动没动 / 是否回中 / 往哪边饱和" 够用; 想还原内环振荡
- *                波形会混叠, 那得提高发送率或改成机载全速记录。
- *
- *  ⚠ 撞击标志 IM、制导量 (P/Q/R、LY/LP、TG、TGO/TA/DF/CF)、视觉帧率 FPS
- *    和原始 IMU 量仍未发送。相关变量计算均保留。
- *
- *  ⚠ 本函数只在 PHASE_STABILIZE 及之后的阶段被调用。dart_control_process()
- *    在 IDLE/ARMED/LAUNCH 三处提前 return, 那条路径走不到发送语句,
- *    所以地面收不到 PH0/1/2 —— PH2 (LAUNCH) 本身也只有 80ms。
+ *  GP/GY 为本周期俯仰/偏航采用的反比倍率，已包含增益上限；非 GUIDE/COAST
+ *  阶段发送 1。它们不包含置信度、丢帧衰减及最终角速度/力矩/舵面限幅的效果。
+ *  四路 PWM 读取及旧报文暂时注释保留；当前不发送坐标、PWM、QCMD 或 Q。
+ *  发送率约 20 Hz，控制周期为 200 Hz；DMA 忙时丢弃本次发送。
+ *  IDLE、ARMED、LAUNCH 和 END 阶段在控制流程中提前返回，不调用本函数，
+ *  因此当前可能发送的阶段为 STABILIZE、ACQUIRE、GUIDE、COAST 和 FAILSAFE。
  * ═══════════════════════════════════════════════════════════════ */
 
 void lora_telemetry_send(void)
@@ -75,25 +57,43 @@ void lora_telemetry_send(void)
   /* ── 飞行状态快照 (与控制环同拍) ── */
   const dart_data_t *dd = dart_data_get();
 
-  /* ── 视觉最新帧 cx/cy (尚未收到任何有效帧时为 0) ── */
+  /* 最新接收帧的原始距离，尚未收到帧时以 0 表示不可用。 */
   vision_frame_t vision;
   const bool have_vision = vision_link_get_latest(&vision);
+  const uint16_t distance_dm = have_vision ? vision.distance_dm : 0U;
+
+  /* 只在控制端实际施加调度的阶段显示反比倍率，其余阶段显示中性倍率。 */
+  float pitch_gain = 1.0f;
+  float yaw_gain = 1.0f;
+  if (dd->phase == PHASE_GUIDE || dd->phase == PHASE_COAST) {
+    guidance_get_tgo_gains(dd->tgo_s, &pitch_gain, &yaw_gain);
+  }
+
+  /* 暂停坐标和四路 PWM 遥测；需要恢复时启用此段及 servo.h。
   const int16_t cx = have_vision ? vision.cx : 0;
   const int16_t cy = have_vision ? vision.cy : 0;
-
-  /* ── 四个舵机实际输出脉宽 (μs), 回读 TIM3/TIM4 的 CCR ── */
   uint16_t pulse_us[4];
   servo_get_pulse_us(pulse_us);
 
-  /* ── 保留原字段顺序，并追加 LOS 角速度供地面分析 ── */
   int len = snprintf(g_tx_buf, sizeof(g_tx_buf),
-                     "PH%d CX%d CY%d S1+%u S2+%u S3+%u S4+%u ",
-                     (int)dd->phase,
-                     (int)cx, (int)cy,
-                     (unsigned)pulse_us[0], (unsigned)pulse_us[1],
-                     (unsigned)pulse_us[2], (unsigned)pulse_us[3]);
+    "PH%d CX%d CY%d S1+%u S2+%u S3+%u S4+%u ",
+    (int)dd->phase,
+    (int)cx, (int)cy,
+    (unsigned)pulse_us[0], (unsigned)pulse_us[1],
+    (unsigned)pulse_us[2], (unsigned)pulse_us[3]);
+  */
 
+  /* 组装距离、阶段、两轴倍率、估计速度和剩余时间，末尾保留空格。 */
+  int len = snprintf(g_tx_buf, sizeof(g_tx_buf),
+    "PH%d DIST%u GY%.3f V%.3f TG%.3f ",
+    (int)dd->phase,(unsigned)distance_dm, (double)yaw_gain,
+    (double)dd->V_est, (double)dd->tgo_s);
+
+  /* 格式化失败或报文被截断时跳过，避免 DMA 读取缓冲区之外的数据。 */
+  if (len <= 0 || (size_t)len >= sizeof(g_tx_buf)) {
+    return;
+  }
 
   /* ── DMA 发送 (非阻塞) ── */
-  HAL_UART_Transmit_DMA(&huart1, (uint8_t *)g_tx_buf, len);
+  HAL_UART_Transmit_DMA(&huart1, (uint8_t *)g_tx_buf, (uint16_t)len);
 }

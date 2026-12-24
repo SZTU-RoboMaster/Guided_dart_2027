@@ -8,7 +8,7 @@
  *
  *          完整步骤:
  *            1. 动压缩放 B → B_q
- *            2. T_go → Wm (控制轴权重)
+ *            2. 使用配置中的固定控制轴权重 Wm
  *            3. 构造 B̃ = Wm^{½} · B_q
  *            4. M = B̃ B̃^T + λI
  *            5. z = M^{-1} · (Wm^{½} · M_cmd)
@@ -65,35 +65,6 @@ static float deadband_inverse(float delta, float db, float boost)
         return delta - boost * ratio;
     }
     return 0.0f;
-}
-
-/* ═══════════════════════════════════════════════════════════════
- *  T_go → 控制轴权重
- * ═══════════════════════════════════════════════════════════════ */
-
-void ca_get_T_go_weights(float T_go, ca_weights_t *w)
-{
-    if (T_go > 3.0f) {
-        /* 远距：保持滚转，温和修正偏航/俯仰 */
-        w->w_roll  = 0.8f;
-        w->w_pitch = 1.0f;
-        w->w_yaw   = 1.0f;
-    } else if (T_go > 1.5f) {
-        /* 中距: 命中轴权重上升 */
-        w->w_roll  = 0.5f;
-        w->w_pitch = 1.6f;
-        w->w_yaw   = 1.6f;
-    } else if (T_go > 0.5f) {
-        /* 近距：进一步降低滚转权重 */
-        w->w_roll  = 0.3f;
-        w->w_pitch = 2.2f;
-        w->w_yaw   = 2.2f;
-    } else {
-        /* 末端：基本不再控制滚转，全力修正偏航/俯仰 */
-        w->w_roll  = 0.1f;
-        w->w_pitch = 3.0f;
-        w->w_yaw   = 3.0f;
-    }
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -191,7 +162,7 @@ void ca_set_deadband(control_allocator_t *ca,
 
 void ca_allocate(control_allocator_t *ca,
                  float Mx_cmd, float My_cmd, float Mz_cmd,
-                 float V_est, float T_go,
+                 float V_est,
                  float delta_out[CA_NUM_SERVOS],
                  bool *saturated)
 {
@@ -215,14 +186,12 @@ void ca_allocate(control_allocator_t *ca,
         }
     }
 
-    /* ═══ 2. T_go → Wm ═══ */
-    ca_weights_t w;
-    ca_get_T_go_weights(T_go, &w);
-
-    float sqrt_wm[CA_NUM_AXES];
-    sqrt_wm[0] = sqrtf(w.w_roll);
-    sqrt_wm[1] = sqrtf(w.w_pitch);
-    sqrt_wm[2] = sqrtf(w.w_yaw);
+  /* 固定分配误差权重；t_go 对角速度指令的缩放已在进入内环前完成。 */
+  const float sqrt_wm[CA_NUM_AXES] = {
+    sqrtf(DART_CA_ROLL_WEIGHT),
+    sqrtf(DART_CA_PITCH_WEIGHT),
+    sqrtf(DART_CA_YAW_WEIGHT)
+  };
 
     /* ═══ 3. 构造 B̃ = Wm^{½} · B_scaled ═══ */
     float B_tilde[CA_NUM_AXES][CA_NUM_SERVOS];

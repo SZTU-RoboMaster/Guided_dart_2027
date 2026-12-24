@@ -52,10 +52,10 @@ extern "C" {
 /* ─── 接口 ─── */
 
 /**
- * @brief 初始化舵机 PWM
+ * @brief 初始化舵机 PWM 并保持启动偏转
  *
  *        启动 TIM3_CH1, TIM3_CH2, TIM4_CH1, TIM4_CH2 的 PWM 输出。
- *        初始化后所有舵机输出中位 (1500μs)。
+ *        启动前装载 DART_SERVO_STARTUP_DELTA；主控制完成初始化后调用回中。
  *
  * @note  必须在 MX_TIM3_Init() 和 MX_TIM4_Init() 之后调用。
  *        此函数只启动 PWM 通道, TIM 基础初始化由 CubeMX 生成代码完成。

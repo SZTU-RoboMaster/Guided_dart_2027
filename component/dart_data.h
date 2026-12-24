@@ -79,13 +79,14 @@ typedef struct {
     /* ── 估计量 ── */
     float V_est;                 /* 估计空速 (m/s) */
 
-    /* ── 制导时间量 (仅遥测, 不参与控制) ──
-     * TA 与 DF 分开锁存, 因为二者通常不是同一帧: 捕获首帧目标往往只有
-     * 1 px 半径, 视觉端量不出距离 (返回 0), 此时 TA 来自 fallback_tgo()
-     * 而非视觉。DF 记的是第一个真正量到距离的帧。 */
+    /* ── 制导时间量 ──
+     * tgo_s 用于制导反比增益、可选捕获项衰减和遥测。
+     * TA 与 DF 分开记录：TA 是首次生成制导指令时的 t_go；DF 是首次收到的
+     * 非零 distance_dm。当前 OpenMV 在距离不可用时发送 0，因此 DF 只记录
+     * 首个可用的非零距离字段。 */
     float tgo_s;                 /* 当前 t_go 估计 (s) */
     float tgo_acquire_s;         /* 首次跑出制导指令瞬间的 t_go (s); <0 = 尚未捕获 */
-    uint16_t dist_first_dm;      /* 首个有效视觉距离 (dm); 0 = 尚未量到 */
+    uint16_t dist_first_dm;      /* 首个非零 distance_dm (dm)，可能是占位值 */
     uint8_t conf_max;            /* 本次飞行观测到的视觉置信度峰值 (0~100)。
                                   * 用来定 CONF_STRONG / CONF_REACQUIRE ——
                                   * 若峰值低于它们, 依赖它们的逻辑会静默失效 */
@@ -98,6 +99,8 @@ typedef struct {
     float track_yaw_rate_rad_s;
     float track_pitch_rate_rad_s;
     bool ballistic_valid;
+
+  float q_cmd;                 /* 本周期送入角速度内环的俯仰指令，单位 rad/s */
 
 } dart_data_t;
 
