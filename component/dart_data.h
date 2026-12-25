@@ -39,7 +39,7 @@ typedef struct {
     float pitch;                 /* 机体俯仰角 */
     float yaw;                   /* 机体偏航角（无磁力计，仅为积分值） */
 
-    /* ── 发射时刻姿态基准 (rad, 进入 STABILIZE 瞬间捕获) ── */
+    /* ── 发射时刻姿态基准 (rad, 在待发射阶段刷新，进入 LAUNCH 后立即冻结) ── */
     float roll_ref;              /* 发射基准滚转角 */
     float pitch_ref;             /* 发射基准俯仰角 */
     float yaw_ref;               /* 发射基准偏航角 */
@@ -69,6 +69,10 @@ typedef struct {
 
     /* ── 基准有效标志 ── */
     bool  ref_valid;             /* true：发射基准已捕获，flight_* 有效 */
+
+    /* ── IMU 故障统计 ── */
+    uint32_t imu_fail_total;       /* 累计 IMU SPI 读取失败次数 */
+    uint32_t imu_fail_consecutive; /* 当前连续 IMU 读取失败次数 */
 
     /* ── 飞行状态快照 ── */
     flight_phase_t phase;        /* 当前飞行阶段 */

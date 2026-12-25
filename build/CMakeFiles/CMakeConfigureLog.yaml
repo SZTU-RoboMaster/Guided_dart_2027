@@ -4928,8 +4928,8 @@ events:
     checks:
       - "Detecting C compiler ABI info"
     directories:
-      source: "D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-e87b8b"
-      binary: "D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-e87b8b"
+      source: "D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-7tv3cy"
+      binary: "D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-7tv3cy"
     cmakeVariables:
       CMAKE_CXX_STDLIB_MODULES_JSON: ""
       CMAKE_C_FLAGS: ""
@@ -4939,10 +4939,10 @@ events:
       variable: "CMAKE_C_ABI_COMPILED"
       cached: false
       stdout: |
-        Change Dir: 'D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-e87b8b'
+        Change Dir: 'D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-7tv3cy'
         
-        Run Build Command(s): D:/STM32_Tool/versions/ninja/github-v1.13.2-07fc8261/ninja.exe -v cmTC_78d03
-        [1/2] D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-gcc.exe   -v -o CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj -c D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCCompilerABI.c
+        Run Build Command(s): D:/STM32_Tool/versions/ninja/github-v1.13.2-07fc8261/ninja.exe -v cmTC_8a3a3
+        [1/2] D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-gcc.exe   -v -o CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj -c D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCCompilerABI.c
         Using built-in specs.
         COLLECT_GCC=D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-gcc.exe
         Target: arm-none-eabi
@@ -4950,8 +4950,8 @@ events:
         Thread model: single
         Supported LTO compression algorithms: zlib zstd
         gcc version 15.2.1 20251203 (xPack GNU Arm Embedded GCC x86_64) 
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_78d03.dir/'
-         D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/cc1.exe -quiet -v -iprefix D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/ -isysroot D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi -D__USES_INITFINI__ D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCCompilerABI.c -quiet -dumpdir CMakeFiles/cmTC_78d03.dir/ -dumpbase CMakeCCompilerABI.c.c -dumpbase-ext .c -mcpu=arm7tdmi -mfloat-abi=soft -marm -mlibarch=armv4t -march=armv4t -version -o C:\\Users\\cj\\AppData\\Local\\Temp\\cc0nezkN.s
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_8a3a3.dir/'
+         D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/cc1.exe -quiet -v -iprefix D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/ -isysroot D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi -D__USES_INITFINI__ D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCCompilerABI.c -quiet -dumpdir CMakeFiles/cmTC_8a3a3.dir/ -dumpbase CMakeCCompilerABI.c.c -dumpbase-ext .c -mcpu=arm7tdmi -mfloat-abi=soft -marm -mlibarch=armv4t -march=armv4t -version -o C:\\Users\\cj\\AppData\\Local\\Temp\\ccMXNPl8.s
         GNU C23 (xPack GNU Arm Embedded GCC x86_64) version 15.2.1 20251203 (arm-none-eabi)
         	compiled by GNU C version 15.2.0, GMP version 6.2.1, MPFR version 3.1.6, MPC version 1.0.3, isl version isl-0.15-GMP
         
@@ -4968,13 +4968,13 @@ events:
          D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/include
         End of search list.
         Compiler executable checksum: 093319bc90100e52cd11e9d5c0133ad5
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_78d03.dir/'
-         D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/bin/as.exe -v -march=armv4t -mfloat-abi=soft -meabi=5 -o CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj C:\\Users\\cj\\AppData\\Local\\Temp\\cc0nezkN.s
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_8a3a3.dir/'
+         D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/bin/as.exe -v -march=armv4t -mfloat-abi=soft -meabi=5 -o CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj C:\\Users\\cj\\AppData\\Local\\Temp\\ccMXNPl8.s
         GNU assembler version 2.45.1 (arm-none-eabi) using BFD version (xPack GNU Arm Embedded GCC x86_64) 2.45.1.20251203
         COMPILER_PATH=D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/;D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/;D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/bin/
         LIBRARY_PATH=D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/;D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/;D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/lib/;D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi/lib/
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.'
-        [2/2] C:\\Windows\\system32\\cmd.exe /C "cd . && D:\\STM32_Tool\\versions\\cmake\\github-v4.4.4-bace36e9\\bin\\cmake.exe -E rm -f libcmTC_78d03.a && arm-none-eabi-ar qc libcmTC_78d03.a  CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj && D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-ranlib.exe libcmTC_78d03.a && cd ."
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.'
+        [2/2] C:\\Windows\\system32\\cmd.exe /C "cd . && D:\\STM32_Tool\\versions\\cmake\\github-v4.4.4-bace36e9\\bin\\cmake.exe -E rm -f libcmTC_8a3a3.a && arm-none-eabi-ar qc libcmTC_8a3a3.a  CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj && D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-ranlib.exe libcmTC_8a3a3.a && cd ."
         
       exitCode: 0
   -
@@ -5007,10 +5007,10 @@ events:
       Parsed C implicit link information:
         link line regex: [^( *|.*[/\\])(ld[0-9]*(|\\.[a-rt-z][a-z]*|\\.s[a-np-z][a-z]*|\\.so[a-z]+)|wild|CMAKE_LINK_STARTFILE-NOTFOUND|([^/\\]+-)?ld|collect2)[^/\\]*( |$)]
         linker tool regex: [^[ 	]*(->|"|[0-9]+>[ 	-]*Build:[ 	0-9]+ ms[ 	]*)?[ 	]*(([^"]*[/\\])?(ld[0-9]*(|\\.[a-rt-z][a-z]*|\\.s[a-np-z][a-z]*|\\.so[a-z]+)|wild))("|,| |$)]
-        ignore line: [Change Dir: 'D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-e87b8b']
+        ignore line: [Change Dir: 'D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-7tv3cy']
         ignore line: []
-        ignore line: [Run Build Command(s): D:/STM32_Tool/versions/ninja/github-v1.13.2-07fc8261/ninja.exe -v cmTC_78d03]
-        ignore line: [[1/2] D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-gcc.exe   -v -o CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj -c D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCCompilerABI.c]
+        ignore line: [Run Build Command(s): D:/STM32_Tool/versions/ninja/github-v1.13.2-07fc8261/ninja.exe -v cmTC_8a3a3]
+        ignore line: [[1/2] D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-gcc.exe   -v -o CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj -c D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCCompilerABI.c]
         ignore line: [Using built-in specs.]
         ignore line: [COLLECT_GCC=D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-gcc.exe]
         ignore line: [Target: arm-none-eabi]
@@ -5018,8 +5018,8 @@ events:
         ignore line: [Thread model: single]
         ignore line: [Supported LTO compression algorithms: zlib zstd]
         ignore line: [gcc version 15.2.1 20251203 (xPack GNU Arm Embedded GCC x86_64) ]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_78d03.dir/']
-        ignore line: [ D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/cc1.exe -quiet -v -iprefix D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/ -isysroot D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi -D__USES_INITFINI__ D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCCompilerABI.c -quiet -dumpdir CMakeFiles/cmTC_78d03.dir/ -dumpbase CMakeCCompilerABI.c.c -dumpbase-ext .c -mcpu=arm7tdmi -mfloat-abi=soft -marm -mlibarch=armv4t -march=armv4t -version -o C:\\Users\\cj\\AppData\\Local\\Temp\\cc0nezkN.s]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_8a3a3.dir/']
+        ignore line: [ D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/cc1.exe -quiet -v -iprefix D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/ -isysroot D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi -D__USES_INITFINI__ D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCCompilerABI.c -quiet -dumpdir CMakeFiles/cmTC_8a3a3.dir/ -dumpbase CMakeCCompilerABI.c.c -dumpbase-ext .c -mcpu=arm7tdmi -mfloat-abi=soft -marm -mlibarch=armv4t -march=armv4t -version -o C:\\Users\\cj\\AppData\\Local\\Temp\\ccMXNPl8.s]
         ignore line: [GNU C23 (xPack GNU Arm Embedded GCC x86_64) version 15.2.1 20251203 (arm-none-eabi)]
         ignore line: [	compiled by GNU C version 15.2.0  GMP version 6.2.1  MPFR version 3.1.6  MPC version 1.0.3  isl version isl-0.15-GMP]
         ignore line: []
@@ -5036,8 +5036,8 @@ events:
         ignore line: [ D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/include]
         ignore line: [End of search list.]
         ignore line: [Compiler executable checksum: 093319bc90100e52cd11e9d5c0133ad5]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_78d03.dir/']
-        ignore line: [ D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/bin/as.exe -v -march=armv4t -mfloat-abi=soft -meabi=5 -o CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj C:\\Users\\cj\\AppData\\Local\\Temp\\cc0nezkN.s]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_8a3a3.dir/']
+        ignore line: [ D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/bin/as.exe -v -march=armv4t -mfloat-abi=soft -meabi=5 -o CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj C:\\Users\\cj\\AppData\\Local\\Temp\\ccMXNPl8.s]
         ignore line: [GNU assembler version 2.45.1 (arm-none-eabi) using BFD version (xPack GNU Arm Embedded GCC x86_64) 2.45.1.20251203]
         ignore line: [COMPILER_PATH=D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/]
         ignore line: [D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/]
@@ -5046,8 +5046,8 @@ events:
         ignore line: [D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/]
         ignore line: [D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/lib/]
         ignore line: [D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi/lib/]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.']
-        ignore line: [[2/2] C:\\Windows\\system32\\cmd.exe /C "cd . && D:\\STM32_Tool\\versions\\cmake\\github-v4.4.4-bace36e9\\bin\\cmake.exe -E rm -f libcmTC_78d03.a && arm-none-eabi-ar qc libcmTC_78d03.a  CMakeFiles/cmTC_78d03.dir/CMakeCCompilerABI.c.obj && D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-ranlib.exe libcmTC_78d03.a && cd ."]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.']
+        ignore line: [[2/2] C:\\Windows\\system32\\cmd.exe /C "cd . && D:\\STM32_Tool\\versions\\cmake\\github-v4.4.4-bace36e9\\bin\\cmake.exe -E rm -f libcmTC_8a3a3.a && arm-none-eabi-ar qc libcmTC_8a3a3.a  CMakeFiles/cmTC_8a3a3.dir/CMakeCCompilerABI.c.obj && D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-ranlib.exe libcmTC_8a3a3.a && cd ."]
         ignore line: []
         ignore line: []
         implicit libs: []
@@ -5065,8 +5065,8 @@ events:
     checks:
       - "Detecting CXX compiler ABI info"
     directories:
-      source: "D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-iwdrpp"
-      binary: "D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-iwdrpp"
+      source: "D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-390oit"
+      binary: "D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-390oit"
     cmakeVariables:
       CMAKE_CXX_FLAGS: ""
       CMAKE_CXX_FLAGS_DEBUG: "-g"
@@ -5077,10 +5077,10 @@ events:
       variable: "CMAKE_CXX_ABI_COMPILED"
       cached: false
       stdout: |
-        Change Dir: 'D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-iwdrpp'
+        Change Dir: 'D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-390oit'
         
-        Run Build Command(s): D:/STM32_Tool/versions/ninja/github-v1.13.2-07fc8261/ninja.exe -v cmTC_abd7f
-        [1/2] D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-g++.exe   -v -o CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj -c D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCXXCompilerABI.cpp
+        Run Build Command(s): D:/STM32_Tool/versions/ninja/github-v1.13.2-07fc8261/ninja.exe -v cmTC_57ea4
+        [1/2] D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-g++.exe   -v -o CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj -c D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCXXCompilerABI.cpp
         Using built-in specs.
         COLLECT_GCC=D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-g++.exe
         Target: arm-none-eabi
@@ -5088,8 +5088,8 @@ events:
         Thread model: single
         Supported LTO compression algorithms: zlib zstd
         gcc version 15.2.1 20251203 (xPack GNU Arm Embedded GCC x86_64) 
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_abd7f.dir/'
-         D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/cc1plus.exe -quiet -v -iprefix D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/ -isysroot D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi -D__USES_INITFINI__ D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCXXCompilerABI.cpp -quiet -dumpdir CMakeFiles/cmTC_abd7f.dir/ -dumpbase CMakeCXXCompilerABI.cpp.cpp -dumpbase-ext .cpp -mcpu=arm7tdmi -mfloat-abi=soft -marm -mlibarch=armv4t -march=armv4t -version -o C:\\Users\\cj\\AppData\\Local\\Temp\\ccO3SpJg.s
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_57ea4.dir/'
+         D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/cc1plus.exe -quiet -v -iprefix D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/ -isysroot D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi -D__USES_INITFINI__ D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCXXCompilerABI.cpp -quiet -dumpdir CMakeFiles/cmTC_57ea4.dir/ -dumpbase CMakeCXXCompilerABI.cpp.cpp -dumpbase-ext .cpp -mcpu=arm7tdmi -mfloat-abi=soft -marm -mlibarch=armv4t -march=armv4t -version -o C:\\Users\\cj\\AppData\\Local\\Temp\\ccB7sGim.s
         GNU C++17 (xPack GNU Arm Embedded GCC x86_64) version 15.2.1 20251203 (arm-none-eabi)
         	compiled by GNU C version 15.2.0, GMP version 6.2.1, MPFR version 3.1.6, MPC version 1.0.3, isl version isl-0.15-GMP
         
@@ -5112,13 +5112,13 @@ events:
          D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/include
         End of search list.
         Compiler executable checksum: b818a0d59e37e524a4da8768a7e20659
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_abd7f.dir/'
-         D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/bin/as.exe -v -march=armv4t -mfloat-abi=soft -meabi=5 -o CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj C:\\Users\\cj\\AppData\\Local\\Temp\\ccO3SpJg.s
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_57ea4.dir/'
+         D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/bin/as.exe -v -march=armv4t -mfloat-abi=soft -meabi=5 -o CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj C:\\Users\\cj\\AppData\\Local\\Temp\\ccB7sGim.s
         GNU assembler version 2.45.1 (arm-none-eabi) using BFD version (xPack GNU Arm Embedded GCC x86_64) 2.45.1.20251203
         COMPILER_PATH=D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/;D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/;D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/bin/
         LIBRARY_PATH=D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/;D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/;D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/lib/;D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi/lib/
-        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.'
-        [2/2] C:\\Windows\\system32\\cmd.exe /C "cd . && D:\\STM32_Tool\\versions\\cmake\\github-v4.4.4-bace36e9\\bin\\cmake.exe -E rm -f libcmTC_abd7f.a && arm-none-eabi-ar qc libcmTC_abd7f.a  CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj && D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-ranlib.exe libcmTC_abd7f.a && cd ."
+        COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.'
+        [2/2] C:\\Windows\\system32\\cmd.exe /C "cd . && D:\\STM32_Tool\\versions\\cmake\\github-v4.4.4-bace36e9\\bin\\cmake.exe -E rm -f libcmTC_57ea4.a && arm-none-eabi-ar qc libcmTC_57ea4.a  CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj && D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-ranlib.exe libcmTC_57ea4.a && cd ."
         
       exitCode: 0
   -
@@ -5157,10 +5157,10 @@ events:
       Parsed CXX implicit link information:
         link line regex: [^( *|.*[/\\])(ld[0-9]*(|\\.[a-rt-z][a-z]*|\\.s[a-np-z][a-z]*|\\.so[a-z]+)|wild|CMAKE_LINK_STARTFILE-NOTFOUND|([^/\\]+-)?ld|collect2)[^/\\]*( |$)]
         linker tool regex: [^[ 	]*(->|"|[0-9]+>[ 	-]*Build:[ 	0-9]+ ms[ 	]*)?[ 	]*(([^"]*[/\\])?(ld[0-9]*(|\\.[a-rt-z][a-z]*|\\.s[a-np-z][a-z]*|\\.so[a-z]+)|wild))("|,| |$)]
-        ignore line: [Change Dir: 'D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-iwdrpp']
+        ignore line: [Change Dir: 'D:/cj/Documents/GitHub/Guided_dart_2027/build/CMakeFiles/CMakeScratch/TryCompile-390oit']
         ignore line: []
-        ignore line: [Run Build Command(s): D:/STM32_Tool/versions/ninja/github-v1.13.2-07fc8261/ninja.exe -v cmTC_abd7f]
-        ignore line: [[1/2] D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-g++.exe   -v -o CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj -c D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCXXCompilerABI.cpp]
+        ignore line: [Run Build Command(s): D:/STM32_Tool/versions/ninja/github-v1.13.2-07fc8261/ninja.exe -v cmTC_57ea4]
+        ignore line: [[1/2] D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-g++.exe   -v -o CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj -c D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCXXCompilerABI.cpp]
         ignore line: [Using built-in specs.]
         ignore line: [COLLECT_GCC=D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-g++.exe]
         ignore line: [Target: arm-none-eabi]
@@ -5168,8 +5168,8 @@ events:
         ignore line: [Thread model: single]
         ignore line: [Supported LTO compression algorithms: zlib zstd]
         ignore line: [gcc version 15.2.1 20251203 (xPack GNU Arm Embedded GCC x86_64) ]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_abd7f.dir/']
-        ignore line: [ D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/cc1plus.exe -quiet -v -iprefix D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/ -isysroot D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi -D__USES_INITFINI__ D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCXXCompilerABI.cpp -quiet -dumpdir CMakeFiles/cmTC_abd7f.dir/ -dumpbase CMakeCXXCompilerABI.cpp.cpp -dumpbase-ext .cpp -mcpu=arm7tdmi -mfloat-abi=soft -marm -mlibarch=armv4t -march=armv4t -version -o C:\\Users\\cj\\AppData\\Local\\Temp\\ccO3SpJg.s]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_57ea4.dir/']
+        ignore line: [ D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/cc1plus.exe -quiet -v -iprefix D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/ -isysroot D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi -D__USES_INITFINI__ D:/STM32_Tool/versions/cmake/github-v4.4.4-bace36e9/share/cmake-4.4/Modules/CMakeCXXCompilerABI.cpp -quiet -dumpdir CMakeFiles/cmTC_57ea4.dir/ -dumpbase CMakeCXXCompilerABI.cpp.cpp -dumpbase-ext .cpp -mcpu=arm7tdmi -mfloat-abi=soft -marm -mlibarch=armv4t -march=armv4t -version -o C:\\Users\\cj\\AppData\\Local\\Temp\\ccB7sGim.s]
         ignore line: [GNU C++17 (xPack GNU Arm Embedded GCC x86_64) version 15.2.1 20251203 (arm-none-eabi)]
         ignore line: [	compiled by GNU C version 15.2.0  GMP version 6.2.1  MPFR version 3.1.6  MPC version 1.0.3  isl version isl-0.15-GMP]
         ignore line: []
@@ -5192,8 +5192,8 @@ events:
         ignore line: [ D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/include]
         ignore line: [End of search list.]
         ignore line: [Compiler executable checksum: b818a0d59e37e524a4da8768a7e20659]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_abd7f.dir/']
-        ignore line: [ D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/bin/as.exe -v -march=armv4t -mfloat-abi=soft -meabi=5 -o CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj C:\\Users\\cj\\AppData\\Local\\Temp\\ccO3SpJg.s]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_57ea4.dir/']
+        ignore line: [ D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/bin/as.exe -v -march=armv4t -mfloat-abi=soft -meabi=5 -o CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj C:\\Users\\cj\\AppData\\Local\\Temp\\ccB7sGim.s]
         ignore line: [GNU assembler version 2.45.1 (arm-none-eabi) using BFD version (xPack GNU Arm Embedded GCC x86_64) 2.45.1.20251203]
         ignore line: [COMPILER_PATH=D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/arm-none-eabi/15.2.1/]
         ignore line: [D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../libexec/gcc/]
@@ -5202,8 +5202,8 @@ events:
         ignore line: [D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/]
         ignore line: [D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../lib/gcc/arm-none-eabi/15.2.1/../../../../arm-none-eabi/lib/]
         ignore line: [D:/STM32_Tool/versions/gcc/github-v15.2.1-1.1-bae6a3d1/bin/../arm-none-eabi/lib/]
-        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.']
-        ignore line: [[2/2] C:\\Windows\\system32\\cmd.exe /C "cd . && D:\\STM32_Tool\\versions\\cmake\\github-v4.4.4-bace36e9\\bin\\cmake.exe -E rm -f libcmTC_abd7f.a && arm-none-eabi-ar qc libcmTC_abd7f.a  CMakeFiles/cmTC_abd7f.dir/CMakeCXXCompilerABI.cpp.obj && D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-ranlib.exe libcmTC_abd7f.a && cd ."]
+        ignore line: [COLLECT_GCC_OPTIONS='-v' '-o' 'CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj' '-c' '-mcpu=arm7tdmi' '-mfloat-abi=soft' '-marm' '-mlibarch=armv4t' '-march=armv4t' '-dumpdir' 'CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.']
+        ignore line: [[2/2] C:\\Windows\\system32\\cmd.exe /C "cd . && D:\\STM32_Tool\\versions\\cmake\\github-v4.4.4-bace36e9\\bin\\cmake.exe -E rm -f libcmTC_57ea4.a && arm-none-eabi-ar qc libcmTC_57ea4.a  CMakeFiles/cmTC_57ea4.dir/CMakeCXXCompilerABI.cpp.obj && D:\\STM32_Tool\\versions\\gcc\\github-v15.2.1-1.1-bae6a3d1\\bin\\arm-none-eabi-ranlib.exe libcmTC_57ea4.a && cd ."]
         ignore line: []
         ignore line: []
         implicit libs: []

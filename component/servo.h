@@ -51,6 +51,9 @@ extern "C" {
 
 /* ─── 接口 ─── */
 
+/* EmberProbe 可直接读取此数组，索引 0~3 分别对应舵机 1~4，单位为 μs。 */
+extern volatile uint16_t g_servo_pulse_us[SERVO_COUNT];
+
 /**
  * @brief 初始化舵机 PWM 并保持启动偏转
  *

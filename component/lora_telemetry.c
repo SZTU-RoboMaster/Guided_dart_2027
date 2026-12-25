@@ -8,7 +8,7 @@
 #include "vision_link.h"     /* 最新视觉帧的距离字段 */
 #include "guidance.h"        /* 与控制端共用两轴反比增益计算 */
 /* 恢复下方 PWM 遥测代码时同时启用此头文件。 */
-/* #include "servo.h" */
+#include "servo.h" 
 #include "usart.h"           /* huart1 */
 #include "main.h"            /* HAL_GetTick */
 #include <stdio.h>           /* snprintf */
@@ -69,7 +69,7 @@ void lora_telemetry_send(void)
     guidance_get_tgo_gains(dd->tgo_s, &pitch_gain, &yaw_gain);
   }
 
-  /* 暂停坐标和四路 PWM 遥测；需要恢复时启用此段及 servo.h。
+  /* 暂停坐标和四路 PWM 遥测；需要恢复时启用此段及 servo.h。  */
   const int16_t cx = have_vision ? vision.cx : 0;
   const int16_t cy = have_vision ? vision.cy : 0;
   uint16_t pulse_us[4];
@@ -81,13 +81,13 @@ void lora_telemetry_send(void)
     (int)cx, (int)cy,
     (unsigned)pulse_us[0], (unsigned)pulse_us[1],
     (unsigned)pulse_us[2], (unsigned)pulse_us[3]);
-  */
+
 
   /* 组装距离、阶段、两轴倍率、估计速度和剩余时间，末尾保留空格。 */
-  int len = snprintf(g_tx_buf, sizeof(g_tx_buf),
-    "PH%d DIST%u GY%.3f V%.3f TG%.3f ",
-    (int)dd->phase,(unsigned)distance_dm, (double)yaw_gain,
-    (double)dd->V_est, (double)dd->tgo_s);
+  // int len = snprintf(g_tx_buf, sizeof(g_tx_buf),
+  //   "PH%d DIST%u GY%.3f V%.3f TG%.3f ",
+  //   (int)dd->phase,(unsigned)distance_dm, (double)yaw_gain,
+  //   (double)dd->V_est, (double)dd->tgo_s);
 
   /* 格式化失败或报文被截断时跳过，避免 DMA 读取缓冲区之外的数据。 */
   if (len <= 0 || (size_t)len >= sizeof(g_tx_buf)) {

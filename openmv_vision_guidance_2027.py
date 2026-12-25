@@ -68,20 +68,20 @@ FPS_TARGET = 70
 UART_PORT = 3
 UART_BAUD = 921600
 
-EXPOSURE_US = 3400
+EXPOSURE_US = 3000
 GAIN_DB = 20
 
 # LAB thresholds for green LED in RGB565 mode.
 # Tune these in OpenMV IDE Threshold Editor under the real field lighting.
-GREEN_THRESHOLD_STRICT = (0, 93, -128, -13, -125, 127)    #(28, 100, -89, 7, -19, 96)
-GREEN_THRESHOLD_WIDE =(0, 93, -128, -13, -125, 127) #(22, 100, -83, -17, -22, 127)
+GREEN_THRESHOLD_STRICT = (30, 100, -128, -22, -20, 65)    #(28, 100, -89, 7, -19, 96)
+GREEN_THRESHOLD_WIDE =(22, 100, -128, -16, -25, 75) #(22, 100, -83, -17, -22, 127)
 USE_WIDE_GREEN_FALLBACK = False
 GREEN_THRESHOLDS = [GREEN_THRESHOLD_STRICT]
 if USE_WIDE_GREEN_FALLBACK:
     GREEN_THRESHOLDS.append(GREEN_THRESHOLD_WIDE)
 
-BLOB_PIXELS_MIN = 5
-BLOB_AREA_MIN = 12
+BLOB_PIXELS_MIN = 4
+BLOB_AREA_MIN = 8
 BLOB_AREA_MAX = 50000
 BLOB_MERGE = True
 BLOB_MARGIN = 2
@@ -121,10 +121,10 @@ MIN_BLOB_DENSITY = 0.24
 MIN_ROUNDNESS_ACCEPT = 0.42
 MIN_RATIO_ACCEPT = 0.58
 MAX_RATIO_ACCEPT = 1.72
-MIN_CENTER_L = 32
-MAX_CENTER_A = -18
+MIN_CENTER_L = 35
+MAX_CENTER_A = -12
 MIN_CENTER_B = -25
-MAX_CENTER_B = 95
+MAX_CENTER_B = 75
 
 # 动态跟踪 ROI 参数。ROI 半边长由目标半径、像素运动速度和短时丢帧裕量共同决定。
 # 目标较远时窗口会缩小以降低 find_blobs() 的计算量，目标变大或运动变快时会放大。
@@ -180,7 +180,7 @@ DEBUG_EVERY_N = 30
 # "always"；"auto" 会等到 conf >= CONF_STRONG 才开始录制，可能错过首次捕获。
 # MJPEG 编码会占用处理时间并降低帧率。修改录像设置后，应通过 OSD 的 FPS 或
 # 开启 DEBUG_PRINT 后的串口输出确认实际帧率；过低时降低 RECORD_FPS 或关闭录像。
-RECORD_MODE = "off"
+RECORD_MODE = "auto"
 RECORD_FPS = 15
 RECORD_QUALITY = 50
 RECORD_SEGMENT_SECONDS = 60

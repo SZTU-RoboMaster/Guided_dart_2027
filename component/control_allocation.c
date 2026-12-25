@@ -75,32 +75,25 @@ void ca_init(control_allocator_t *ca, float dt)
 {
     memset(ca, 0, sizeof(*ca));
 
-    /* ── B 矩阵: X 翼面构型初始值 ── */
+    /* ── B 矩阵：V4.0 共面 45° X 型尾舵，采用角加速度效能口径 ── */
     /*
-     * 舵面编号约定:
-     *   1: 左前翼 (左前象限)
-     *   2: 右前翼 (右前象限)
-     *   3: 左后翼 (左后象限)
-     *   4: 右后翼 (右后象限)
-     *
-     * 滚转符号：左翼下偏 → 正滚转（右手法则）
-     * 俯仰符号：前翼下偏 → 正俯仰
-     * 偏航符号：左翼下偏 → 正偏航
+     * 舵面编号为 V4.0 共面 X 型尾舵 1~4，当前符号矩阵为：
+     *   滚转：[+,+,+,+]；俯仰：[+,-,+,-]；偏航：[+,+,-,-]
      */
 
-    /* 滚转：对角线舵面对 */
+    /* 滚转：四舵同向 */
     ca->B[0][0] = DART_B_ROLL_1;
     ca->B[0][1] = DART_B_ROLL_2;
     ca->B[0][2] = DART_B_ROLL_3;
     ca->B[0][3] = DART_B_ROLL_4;
 
-    /* 俯仰：前翼同向、后翼反向（力偶产生纯俯仰） */
+    /* 俯仰：[+,-,+,-] */
     ca->B[1][0] = DART_B_PITCH_1;
     ca->B[1][1] = DART_B_PITCH_2;
     ca->B[1][2] = DART_B_PITCH_3;
     ca->B[1][3] = DART_B_PITCH_4;
 
-    /* 偏航：对角翼面配对 (1,4)↔(2,3)，符号取反 */
+    /* 偏航：[+,+,-,-] */
     ca->B[2][0] = DART_B_YAW_1;
     ca->B[2][1] = DART_B_YAW_2;
     ca->B[2][2] = DART_B_YAW_3;
@@ -111,7 +104,7 @@ void ca_init(control_allocator_t *ca, float dt)
     ca->q_nominal = 0.5f * 1.225f
                   * DART_Q_NOMINAL_SPEED_MPS * DART_Q_NOMINAL_SPEED_MPS;
 
-    /* 舵面使用代价 (均等) */
+    /* 舵面使用代价（均等）；Wu 为保留字段，当前正则化伪逆求解未使用。 */
     ca->Wu[0] = 0.1f;
     ca->Wu[1] = 0.1f;
     ca->Wu[2] = 0.1f;

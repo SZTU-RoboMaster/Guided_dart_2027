@@ -175,6 +175,13 @@ dart_status_t dart_control_init(void)
         HAL_Delay(1U);
     }
 
+    /* 预热结束即刷新一次姿态并捕获发射基准: 待发射阶段的基准由 process 持续
+     * 刷新, 进入 LAUNCH 后立即冻结。 */
+    data.roll = ahrs_get_roll(&ahrs);
+    data.pitch = ahrs_get_pitch(&ahrs);
+    data.yaw = ahrs_get_yaw(&ahrs);
+    capture_flight_reference();
+
     rate_control_init(&rate_controller, DART_CONTROL_DT,
                       DART_RATE_KP_P, DART_RATE_KP_Q, DART_RATE_KP_R,
                       DART_RATE_KD_P, DART_RATE_KD_Q, DART_RATE_KD_R);
@@ -289,8 +296,16 @@ void dart_control_process(void)
         /* 单次 SPI 失败最常见于发射瞬间的 EMI 毛刺。不复位舵面, 走
          * "零横向力矩 + 保留滚转"的降级输出, 详见 imu_fallback_output()。 */
         status = DART_ERR_IMU_READ;
+        data.imu_fail_total++;
+        data.imu_fail_consecutive++;
         imu_fallback_output();
         return;
+    }
+
+    /* 读取成功: 清零连续失败计数, 并从 IMU 读取故障中恢复。 */
+    data.imu_fail_consecutive = 0U;
+    if (status == DART_ERR_IMU_READ) {
+        status = DART_OK;
     }
 
     map_sensor_to_body(&imu, &data.p, &data.q, &data.r,
@@ -308,9 +323,17 @@ void dart_control_process(void)
     data.pitch = ahrs_get_pitch(&ahrs);
     data.yaw = ahrs_get_yaw(&ahrs);
 
-    if (!data.ref_valid && phase_before == PHASE_LAUNCH
-        && flight_state.phase == PHASE_STABILIZE) {
+    /* 待发射阶段持续刷新发射基准; 一旦进入 LAUNCH 及后续飞行阶段立即冻结,
+     * 之后不再改写。 */
+    if (flight_state.phase == PHASE_IDLE || flight_state.phase == PHASE_ARMED) {
         capture_flight_reference();
+    }
+
+    if (phase_before == PHASE_LAUNCH
+        && flight_state.phase == PHASE_STABILIZE) {
+        if (!data.ref_valid) {
+            capture_flight_reference();
+        }
         rate_control_reset(&rate_controller);
         guidance_reset_target(&guidance);
         ballistic_estimator_reset(&ballistic_estimator, &ahrs.q);

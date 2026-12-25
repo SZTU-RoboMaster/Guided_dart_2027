@@ -11,7 +11,7 @@
  * 详见 docs/testing/04_MISSION_PROFILE.md。 */
 #define DART_TARGET_RANGE_M             25.0f   /* 发射点到目标的距离 */
 #define DART_TARGET_LATERAL_RANGE_M     0.56f   /* 目标横向移动范围 (任务给定) */
-#define DART_MISSION_FLIGHT_TIME_S      2.0f    /* 标称滞空时间 */
+#define DART_MISSION_FLIGHT_TIME_S      1.90f    /* 标称滞空时间 */
 
 #define DART_CONTROL_HZ                 200.0f
 #define DART_CONTROL_DT                 (1.0f / DART_CONTROL_HZ)
@@ -19,7 +19,7 @@
 /* ── 控制方案切换 ──
  * 只在此处选择功能路径；各方案使用的增益和阈值仍放在下方对应参数区。
  * 修改编译期选项后需重新编译固件。 */
-#define DART_SPEED_DECAY_ENABLE                 0
+#define DART_SPEED_DECAY_ENABLE                 1
 /* 1=按 V_launch·exp(-t/τ) 估算速度；0=始终使用 V_launch。 */
 
 #define DART_BALLISTIC_ESTIMATOR_ENABLE         1
@@ -75,8 +75,8 @@
 #define DART_VISION_FPS_TIMEOUT_MS      1000U
 
 /* 从图像采集到控制指令的延迟估计。舵机延迟通常占比最大。 */
-#define DART_CAMERA_PIPELINE_DELAY_S    0.002f
-#define DART_SERVO_DELAY_S              0.002f
+#define DART_CAMERA_PIPELINE_DELAY_S    0.010f
+#define DART_SERVO_DELAY_S              0.015f
 
 /* LOS 角度/角速度外环。必须通过约束测试核对符号。 */
 #define DART_GUIDANCE_YAW_SIGN          (1.0f) //yaw方向修正
@@ -99,14 +99,14 @@
  *              + 速度方向反馈项
  * 主导项 N·λ̇ 用于建立碰撞航线; λ̈ 前馈提前响应目标加减速;
  * 弱追踪项远距用于把目标拉回视场, 是否随 T_go 衰减由下方开关控制。 */
-#define DART_GUIDANCE_NAV_RATIO        3.3f    /* 导航比 N, 经典 3~5 */
-#define DART_GUIDANCE_K_ACCEL_FEED     1.0f    /* 目标机动前馈增益 (λ̈ 项) */
+#define DART_GUIDANCE_NAV_RATIO        3.5f    /* 导航比 N, 经典 3~5 */
+#define DART_GUIDANCE_K_ACCEL_FEED     0.50f    /* 目标机动前馈增益 (λ̈ 项) */
 #define DART_GUIDANCE_K_CAPTURE        1.0f    /* 弱追踪项系数 (远距保视场) */
 
 /* 速度方向反馈：track_yaw/track_pitch 是速度方向相对机体 +X 轴的偏角。
  * 现有 LOS 项已经负责把目标拉向视线方向，因此这里仅补上缺失的 -track 项，
  * 避免重复叠加 LOS 角度。增益单位为 (rad/s)/rad，初值仅供台架验证。 */
-#define DART_GUIDANCE_VELOCITY_YAW_GAIN         (-0.80f)
+#define DART_GUIDANCE_VELOCITY_YAW_GAIN         0.80f
 #define DART_GUIDANCE_VELOCITY_PITCH_GAIN       0.10f
 #define DART_GUIDANCE_VELOCITY_ERROR_LIMIT_RAD  0.50f
 
@@ -191,12 +191,12 @@
 /* 角速度内环：微分项取自实测角速度，而非指令误差。 */
 #define DART_RATE_KP_P                  0.20f         //滚转roll
 #define DART_RATE_KP_Q                  0.20f         //俯仰pitch
-#define DART_RATE_KP_R                  0.26f         //偏航yaw
+#define DART_RATE_KP_R                  0.30f         //偏航yaw
 #define DART_RATE_KD_P                  0.010f
 #define DART_RATE_KD_Q                  0.010f
 #define DART_RATE_KD_R                  0.012f
 #define DART_RATE_ACCEL_LPF_ALPHA       0.19f
-#define DART_MOMENT_LIMIT               0.65f
+#define DART_MOMENT_LIMIT               1.50f
 
 /* 控制分配的标称动压参考速度 (m/s)。q_scale = (V_est/V_nom)², 用于把舵效
  * 归一化到标称动压。原为 control_allocation.c 中的字面量 15.0。
@@ -222,7 +222,7 @@
 #define DART_LAUNCH_ACCEL_MPS2          24.4f
 #define DART_LAUNCH_CONFIRM_S           0.010f
 #define DART_LAUNCH_HOLDOFF_S           0.050f
-#define DART_IMPACT_ACCEL_MPS2          34.0f /* ICM 配置量程为正负 4 g */
+#define DART_IMPACT_ACCEL_MPS2          34.0f /* ICM 配置量程为正负 16 g */
 #define DART_IMPACT_BLANKING_S          2.0f
 #define DART_MAX_FLIGHT_TIME_S          420.0f
 
@@ -238,9 +238,9 @@
  * 必须用实测速度曲线重新拟合，约束 ∫₀²ᐧ⁰ V dt = DART_TARGET_RANGE_M。
  * 在实测数据出来之前不要继续试凑 V_LAUNCH —— 单改初速拟合不了曲线的
  * 形状 (τ)，两者必须一起辨识。步骤见 docs/testing/02_TEST_PROCEDURE.md 第 12 节。 */
-#define DART_V_LAUNCH_MPS               18.0f   /* 待实测 *///18
-#define DART_V_TAU_S                    4.0f    /* 待实测 *///4
-#define DART_V_MIN_MPS                  5.0f
+#define DART_V_LAUNCH_MPS               17.4f   /* 待实测 *///18
+#define DART_V_TAU_S                    3.5f    /* 待实测 *///4
+#define DART_V_MIN_MPS                  7.5f
 
 /* 基于 IMU 的速度方向估计。输出航迹角用于速度方向反馈和遥测。 */
 #define DART_BALLISTIC_GRAVITY_MPS2           9.80665f
@@ -277,7 +277,7 @@
 /* DART_SERVO_SPAN_US 500 μs 对应的单侧偏转角度；标准 180° 舵机 500~2500 μs 单侧 500 μs 对应 45°，若为 270° 舵机改为 67.5°。 */
 #define DART_SERVO_SPAN_DEG             45.0f
 #define DART_SERVO_DELTA_LIMIT          0.7f
-#define DART_SERVO_RATE_LIMIT_PER_S     6.0f
+#define DART_SERVO_RATE_LIMIT_PER_S     10.0f
 #define DART_SERVO_DEADBAND             0.006f
 #define DART_SERVO_DEADBAND_BOOST       0.0f
 
@@ -285,11 +285,11 @@
 #define DART_SERVO_STARTUP_DEG          15.0f
 #define DART_SERVO_STARTUP_DELTA        (DART_SERVO_STARTUP_DEG / DART_SERVO_SPAN_DEG)
 
-/* X 尾翼效能矩阵。行依次为滚转、俯仰、偏航，列依次为舵机 1 至 4。 */
-#define DART_B_ROLL_1  (0.50f)
-#define DART_B_ROLL_2  (0.50f)
-#define DART_B_ROLL_3  (0.50f)
-#define DART_B_ROLL_4  (0.50f)
+/* V4.0 共面 45° X 型尾舵角加速度效能矩阵（计入力臂与转动惯量比后，B_roll / B_pitch_yaw = 0.54 / 0.60 = 0.90）。行依次为滚转、俯仰、偏航，列依次为舵机 1 至 4。 */
+#define DART_B_ROLL_1  (0.54f)
+#define DART_B_ROLL_2  (0.54f)
+#define DART_B_ROLL_3  (0.54f)
+#define DART_B_ROLL_4  (0.54f)
 #define DART_B_PITCH_1 (+0.60f)//0.6
 #define DART_B_PITCH_2 (-0.60f)
 #define DART_B_PITCH_3 (+0.60f)

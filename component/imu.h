@@ -5,7 +5,7 @@
  *          参考: Guided_DartV1.0/component/imu.c
  *          芯片: ICM-45686, WHO_AM_I = 0xE9
  *          陀螺: ±1000dps, ODR 1600Hz
- *          加计: ±4g, ODR 1600Hz
+ *          加计: ±16g, ODR 1600Hz
  */
 
 #ifndef IMU_H__
