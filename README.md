@@ -1,15 +1,37 @@
-# Guided Dart 2027 制导镖工程
+# Guided Dart 工程总入口
 
-本工程包含 STM32G431 控制固件与 OpenMV 视觉前端程序，适配以下硬件：
+当前工程由 App、Bootloader、LoRa 协议、Windows 上位机和工具链组成。
 
-- STM32G431CBU 主控
-- 通过 SPI1 连接的 ICM-45686 IMU
-- 通过 USART2 连接的 OpenMV H7 Plus 彩色相机，波特率为 921600
-- PB4、PB5、PB6、PB7 上的四路 PWM 舵机
+完整构建、接线、首次烧录和测试步骤见 [BUILD_GUIDE.md](BUILD_GUIDE.md)。
 
-## 控制架构
+当前 LoRa 优先的统一操作说明见 [LOOP_GUIDE.md](LOOP_GUIDE.md)。
 
-软件采用级联控制架构：
+目录职责和模块边界见 [ARCHITECTURE.md](ARCHITECTURE.md)，OTA 升级操作与完整状态流程见 [docs/OTA_UPGRADE_FULL_FLOW.md](docs/OTA_UPGRADE_FULL_FLOW.md)，协议设计和故障处理见 [docs/OTA_DESIGN.md](docs/OTA_DESIGN.md)。
+
+## 常用构建与烧录命令
+
+```powershell
+cd D:\JetBrains\CLionworkspace\Guided_dart_2027
+.\build_all.ps1 -Configuration Release -Version 1
+.\tools\flash_swd.ps1 -Mode All
+```
+
+输出统一放在 `out\`：
+
+```text
+out\build\app\                 App 构建目录
+out\build\bootloader\          Bootloader 构建目录
+out\firmware\Guided_dart_bootloader.bin/.elf
+out\firmware\Guided_dart_app.bin/.elf
+out\firmware\Guided_dart_app_swd.bin
+out\firmware\Guided_dart_initial_full.bin/.elf
+```
+
+Boot、App、Boot+App 和合并整片的烧录命令见 [BUILD_GUIDE.md](BUILD_GUIDE.md)。本固件构建入口不打包上位机。
+
+当前仍保持 Bootloader 16KB、App 110KB、元数据 2KB 的内部布局；外挂 W25Q128 已提供 A/B 镜像槽，Bootloader 先写外部备用槽，校验通过后再替换内部 App。
+
+## 飞行控制与制导流程
 
 1. OpenMV 在 RGB565 图像中检测绿色目标，结合形状、历史轨迹和多帧时间窗口筛选观测，并输出目标位置、像素速度、尺寸、置信度、距离字段和采集时间戳。时间融合会按像素速度将窗口内样本对齐到当前时刻，因此输出不只是单帧原始测量。
 2. STM32 接收并校验 V5/CRC16 数据帧，结合目标置信度和帧龄驱动飞行状态机。制导计算将像素位置换算为视线角，进行滚转补偿、陀螺转动补偿、视线滤波和执行延迟预测。
@@ -22,8 +44,6 @@
 飞行状态机包含待发射、发射确认与屏蔽、自稳、目标捕获、视觉制导、短时丢失保持、失效保护和飞行结束阶段。TIM2 中断只置位 200 Hz 周期标志，控制计算在主循环调用的 `dart_control_process()` 中完成。
 
 视觉短时丢失处理由 `DART_GUIDANCE_COAST_MODE` 选择：`0` 保留原有的末条角速度指令保持与衰减；`1` 按 LOS 角/角速度和当前机体角速度逐周期预测相对视线，并根据失联时长及配置的不确定度界限衰减指令。预测时限、最大控制周期间隔和误差增长界限集中在 `dart_config.h`。超出预测条件后，预测模式输出零俯仰/偏航角速度指令，角速度内环提供阻尼，滚转保持仍继续。
-
-当前临时 LoRa 报文为 `DIST<dm> PH<阶段> GP<俯仰倍率> GY<偏航倍率> V<m/s> TG<s>`，约 20 Hz，末尾带空格，无换行。四路 PWM 读取和旧报文保留在 `lora_telemetry.c` 注释中。`GP/GY` 显示控制端采用的反比倍率，非 GUIDE/COAST 阶段为 1，不包含最终指令和舵面限幅的影响；`DIST` 是最新视觉帧的原始 `distance_dm`，0 表示不可用，丢帧时可能保留旧距离。当前临时报文不含 `QCMD/Q`，需要观察它们时须恢复对应字段。
 
 上电后四路舵机先保持 `DART_SERVO_STARTUP_DELTA` 配置的偏转，STM32 完成 IMU 静止校准、姿态预热、控制模块和视觉串口初始化，并成功启动控制定时器后回中。该动作表示本地初始化完成，不等待 OpenMV 首帧或目标锁定。校准重试耗尽或控制定时器启动失败时保留启动偏转，控制循环不进入就绪状态；保持机体静止后重新上电校准。
 
@@ -38,21 +58,6 @@
 - `component/vision_protocol.h`：V5 视觉帧字段、长度和有效标志定义。
 - `openmv_vision_guidance_2027.py`：与 STM32 V5 协议配套的 OpenMV 彩色视觉程序。
 - `docs/testing/`：按优先级整理的参数标定、台架调试、飞行验证和记录模板。
-
-## 编译方法
-
-确保 STM32CubeCLT 中的 `cmake`、`ninja` 和 `arm-none-eabi-gcc` 已加入 `PATH`，然后在工程根目录执行：
-
-```powershell
-cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release --parallel 8
-```
-
-生成的固件位于：
-
-- `build-release/Guided_dart_2027.elf`
-- `build-release/Guided_dart_2027.hex`
-- `build-release/Guided_dart_2027.bin`
 
 当前工程中的 USART2 已配置为 921600 baud，RX/TX DMA 均为 Normal 模式；视觉帧通过 USART2 RX DMA 接收。使用 CubeMX 重新生成代码时，需要保留这些设置，否则视觉接收逻辑可能无法正常工作。
 

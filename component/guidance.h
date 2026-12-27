@@ -52,10 +52,19 @@ typedef struct {
     float pitch_los_integral;
     float yaw_rho;             /* 自适应机动上界估计 (rad/s) */
     float pitch_rho;
+
+    /* 200Hz 陀螺延迟环形缓冲，用于视觉像素速度与陀螺时间对齐 */
+    float gyro_ring_p[20];
+    float gyro_ring_q[20];
+    float gyro_ring_r[20];
+    uint8_t gyro_ring_head;
+    uint8_t gyro_ring_count;
+    float last_speed_mps;
 } guidance_t;
 
 void guidance_init(guidance_t *g);
 void guidance_reset_target(guidance_t *g);
+void guidance_record_gyro(guidance_t *g, float p_rad_s, float q_rad_s, float r_rad_s);
 
 /* 计算两轴反比倍率；调用方负责判断当前阶段是否启用调度。 */
 void guidance_get_tgo_gains(float tgo_s, float *pitch_gain, float *yaw_gain);

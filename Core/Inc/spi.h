@@ -27,18 +27,24 @@ extern "C" {
 
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include <stdbool.h>
 
 /* USER CODE BEGIN Includes */
 
 /* USER CODE END Includes */
 
 extern SPI_HandleTypeDef hspi1;
+extern SPI_HandleTypeDef hspi2;
 
 /* USER CODE BEGIN Private defines */
 
 /* USER CODE END Private defines */
 
 void MX_SPI1_Init(void);
+void MX_SPI2_Init(void);
+
+/* 使用 SPI1 的 DMA 完成一次全双工事务；函数只等待 DMA 完成，不再逐字节轮询。 */
+bool spi1_dma_transfer(const uint8_t *tx, uint8_t *rx, uint16_t length, uint32_t timeout_ms);
 
 /* USER CODE BEGIN Prototypes */
 

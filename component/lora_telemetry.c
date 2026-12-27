@@ -1,99 +1,173 @@
-/**
- * @file    lora_telemetry.c
- * @brief   LoRa 串口遥测实现 — USART1 DMA 发送，约 20Hz
- */
-
 #include "lora_telemetry.h"
-#include "dart_data.h"       /* 同周期飞行阶段、估计速度和 t_go */
-#include "vision_link.h"     /* 最新视觉帧的距离字段 */
-#include "guidance.h"        /* 与控制端共用两轴反比增益计算 */
-/* 恢复下方 PWM 遥测代码时同时启用此头文件。 */
-#include "servo.h" 
-#include "usart.h"           /* huart1 */
-#include "main.h"            /* HAL_GetTick */
-#include <stdio.h>           /* snprintf */
+#include "dart_data.h"
+#include "flight_state.h"
+#include "imu.h"
+#include "imu_log.h"
+#include "lora_protocol.h"
+#include "servo.h"
+#include "usart.h"
+#include "main.h"
+#include <math.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
-/* ── 发送间隔 ── */
-#define TX_INTERVAL_MS   50   /* 20Hz */
+#define KEEPALIVE_PERIOD_MS 1000U
+/* 原始 IMU 独立记录 200 Hz；无线预览 20 Hz，为控制帧留出空口。 */
+#define TELEMETRY_PERIOD_MS 50U
+/* 记录期间仍保持 20 Hz，主控原始数据和实时窗口可以同时观察。 */
+#define LOGGING_TELEMETRY_PERIOD_MS 50U
+#define TELEMETRY_FLAG_SPEED_ESTIMATED 0x08U
+/* cx/cy 在该标志下承载弹道估计器输出的速度方向（毫弧度）。 */
+#define TELEMETRY_FLAG_VELOCITY_DIRECTION 0x10U
+#define TELEMETRY_FLAG_LOS_ANGLES 0x20U
 
-/* ── DMA 发送缓冲 (静态, 确保 DMA 异步读取期间有效) ── */
-static char  g_tx_buf[384];
-static uint32_t g_last_tx_tick = 0;
+static uint16_t sequence;
+static uint32_t next_keepalive_ms;
+static uint32_t next_telemetry_ms;
+static uint32_t pause_until_ms;
 
-/* ═══════════════════════════════════════════════════════════════
- *  lora_telemetry_send — 每 50 ms 最多发送一帧
- *
- *  当前数据格式没有行结束符，字段之间以空格分隔：
- *    DIST<dm> PH<n> GP<倍数> GY<倍数> V<m/s> TG<s>
- *
- *  DIST 为最新 CRC 有效视觉帧的 distance_dm，单位 dm；尚未收到帧时发送 0。
- *  直接发送原始距离字段，不按目标有效标志或帧龄过滤；0 表示距离不可用，
- *  丢帧期间可能保留旧距离，TG 则可能来自光学、速度模型或保持推算。
- *  PH 为飞行阶段索引，V 为估计速度，TG 为本周期使用的 t_go。
- *
- *  GP/GY 为本周期俯仰/偏航采用的反比倍率，已包含增益上限；非 GUIDE/COAST
- *  阶段发送 1。它们不包含置信度、丢帧衰减及最终角速度/力矩/舵面限幅的效果。
- *  四路 PWM 读取及旧报文暂时注释保留；当前不发送坐标、PWM、QCMD 或 Q。
- *  发送率约 20 Hz，控制周期为 200 Hz；DMA 忙时丢弃本次发送。
- *  IDLE、ARMED、LAUNCH 和 END 阶段在控制流程中提前返回，不调用本函数，
- *  因此当前可能发送的阶段为 STABILIZE、ACQUIRE、GUIDE、COAST 和 FAILSAFE。
- * ═══════════════════════════════════════════════════════════════ */
-
-void lora_telemetry_send(void)
+static bool deadline_reached(uint32_t now, uint32_t deadline)
 {
-  uint32_t now = HAL_GetTick();
+    return (int32_t)(now - deadline) >= 0;
+}
 
-  /* ── 节流: 距上次发送不足 50ms 则跳过 ── */
-  if (now - g_last_tx_tick < TX_INTERVAL_MS) {
-    return;
-  }
-  g_last_tx_tick = now;
+static int16_t scaled_i16(float value, float scale)
+{
+    const float scaled = value * scale;
+    if (scaled > 32767.0f) return INT16_MAX;
+    if (scaled < -32768.0f) return INT16_MIN;
+    return (int16_t)scaled;
+}
 
-  /* ── 上次 DMA 未完成则跳过本帧 (丢帧, 不阻塞) ── */
-  if (huart1.gState != HAL_UART_STATE_READY) {
-    return;
-  }
+static uint16_t scaled_u16(float value, float scale)
+{
+    if (value <= 0.0f) return 0U;
+    const float scaled = value * scale;
+    return scaled >= 65535.0f ? UINT16_MAX : (uint16_t)scaled;
+}
 
-  /* ── 飞行状态快照 (与控制环同拍) ── */
-  const dart_data_t *dd = dart_data_get();
+static bool telemetry_is_stationary(const dart_data_t *data)
+{
+    const float accel_mag = sqrtf(data->ax * data->ax + data->ay * data->ay
+                                  + data->az * data->az);
+    const float gyro_mag = sqrtf(data->p * data->p + data->q * data->q
+                                 + data->r * data->r);
+    return fabsf(accel_mag - 9.80665f) <= 1.4f && gyro_mag <= 0.08f;
+}
 
-  /* 最新接收帧的原始距离，尚未收到帧时以 0 表示不可用。 */
-  vision_frame_t vision;
-  const bool have_vision = vision_link_get_latest(&vision);
-  const uint16_t distance_dm = have_vision ? vision.distance_dm : 0U;
+static bool send_payload(uint8_t type, const uint8_t *payload, uint8_t length)
+{
+    uint8_t frame[LORA_PROTOCOL_MAX_FRAME];
+    const size_t frame_length = lora_protocol_build(
+        type, sequence++, HAL_GetTick(), payload, length, frame, sizeof(frame));
+    if (frame_length == 0U) return false;
+    for (uint32_t retry = 0U; retry < 5U; ++retry) {
+        if (huart1.gState == HAL_UART_STATE_READY) {
+            return HAL_UART_Transmit(&huart1, frame, (uint16_t)frame_length, 50U) == HAL_OK;
+        }
+        HAL_Delay(1U);
+    }
+    return false;
+}
 
-  /* 只在控制端实际施加调度的阶段显示反比倍率，其余阶段显示中性倍率。 */
-  float pitch_gain = 1.0f;
-  float yaw_gain = 1.0f;
-  if (dd->phase == PHASE_GUIDE || dd->phase == PHASE_COAST) {
-    guidance_get_tgo_gains(dd->tgo_s, &pitch_gain, &yaw_gain);
-  }
+static bool send_keepalive(void)
+{
+    const dart_data_t *data = dart_data_get();
+    const uint8_t payload[6] = {
+        imu_gyro_bias_valid() ? 1U : 0U,
+        data == NULL ? (uint8_t)PHASE_IDLE : (uint8_t)data->phase,
+        (uint8_t)(HAL_GetTick() & 0xFFU),
+        (uint8_t)(HAL_GetTick() >> 8U),
+        (uint8_t)(HAL_GetTick() >> 16U),
+        (uint8_t)(HAL_GetTick() >> 24U)
+    };
+    return send_payload(LORA_MSG_KEEPALIVE, payload, sizeof(payload));
+}
 
-  /* 暂停坐标和四路 PWM 遥测；需要恢复时启用此段及 servo.h。  */
-  const int16_t cx = have_vision ? vision.cx : 0;
-  const int16_t cy = have_vision ? vision.cy : 0;
-  uint16_t pulse_us[4];
-  servo_get_pulse_us(pulse_us);
+static bool send_flight_telemetry(const dart_data_t *data)
+{
+    uint16_t servos[SERVO_COUNT] = {0U};
+    uint8_t payload[44] = {0U};
+    servo_get_pulse_us(servos);
+    payload[0] = (uint8_t)data->phase;
+    payload[1] = (data->ref_valid ? 0x01U : 0U)
+               | (imu_gyro_bias_valid() ? 0x02U : 0U)
+               | (data->impact_detected ? 0x04U : 0U);
+    /* 当前没有空速/GPS等速度传感器，speed 只能是控制模型估计值。 */
+    if (data->phase >= PHASE_LAUNCH && data->phase < PHASE_END
+        && !telemetry_is_stationary(data)) {
+        payload[1] |= TELEMETRY_FLAG_SPEED_ESTIMATED;
+    }
+    /* cx/cy 位置用于实时显示补偿后的视觉偏角，单位为毫弧度。 */
+    if (data->vision_fps > 0.0f && isfinite(data->los_yaw) && isfinite(data->los_pitch)) {
+        const int16_t los_yaw = scaled_i16(data->los_yaw, 1000.0f);
+        const int16_t los_pitch = scaled_i16(data->los_pitch, 1000.0f);
+        payload[1] |= TELEMETRY_FLAG_LOS_ANGLES;
+        payload[2] = (uint8_t)(los_yaw & 0xFF);
+        payload[3] = (uint8_t)((uint16_t)los_yaw >> 8);
+        payload[4] = (uint8_t)(los_pitch & 0xFF);
+        payload[5] = (uint8_t)((uint16_t)los_pitch >> 8);
+    }
+    const int16_t rates[] = {
+        scaled_i16(data->p, 1000.0f), scaled_i16(data->q, 1000.0f), scaled_i16(data->r, 1000.0f),
+        scaled_i16(data->p_accel, 100.0f), scaled_i16(data->q_accel, 100.0f), scaled_i16(data->r_accel, 100.0f),
+        scaled_i16(data->roll, 1000.0f), scaled_i16(data->pitch, 1000.0f), scaled_i16(data->yaw, 1000.0f),
+        scaled_i16(data->ax, 100.0f), scaled_i16(data->ay, 100.0f), scaled_i16(data->az, 100.0f)
+    };
+    for (uint32_t i = 0U; i < 3U; ++i) {
+        payload[6U + i * 2U] = (uint8_t)(rates[i] & 0xFF);
+        payload[7U + i * 2U] = (uint8_t)((uint16_t)rates[i] >> 8U);
+        payload[12U + i * 2U] = (uint8_t)(rates[3U + i] & 0xFF);
+        payload[13U + i * 2U] = (uint8_t)((uint16_t)rates[3U + i] >> 8U);
+        payload[18U + i * 2U] = (uint8_t)(rates[6U + i] & 0xFF);
+        payload[19U + i * 2U] = (uint8_t)((uint16_t)rates[6U + i] >> 8U);
+        payload[24U + i * 2U] = (uint8_t)(rates[9U + i] & 0xFF);
+        payload[25U + i * 2U] = (uint8_t)((uint16_t)rates[9U + i] >> 8U);
+    }
+    for (uint32_t i = 0U; i < SERVO_COUNT; ++i) {
+        payload[30U + i * 2U] = (uint8_t)(servos[i] & 0xFFU);
+        payload[31U + i * 2U] = (uint8_t)(servos[i] >> 8U);
+    }
+    const uint16_t tgo = scaled_u16(data->tgo_s, 100.0f);
+    const uint16_t flight_time = scaled_u16(data->flight_time_s, 100.0f);
+    /* 静止时不发送模型下限，避免上位机把 5 m/s 误认为真实速度。 */
+    const uint16_t speed = telemetry_is_stationary(data)
+        ? 0U : scaled_u16(data->V_est, 100.0f);
+    payload[38] = (uint8_t)tgo; payload[39] = (uint8_t)(tgo >> 8U);
+    payload[40] = (uint8_t)flight_time; payload[41] = (uint8_t)(flight_time >> 8U);
+    payload[42] = (uint8_t)speed; payload[43] = (uint8_t)(speed >> 8U);
+    return send_payload(LORA_MSG_TELEMETRY, payload, sizeof(payload));
+}
 
-  int len = snprintf(g_tx_buf, sizeof(g_tx_buf),
-    "PH%d CX%d CY%d S1+%u S2+%u S3+%u S4+%u ",
-    (int)dd->phase,
-    (int)cx, (int)cy,
-    (unsigned)pulse_us[0], (unsigned)pulse_us[1],
-    (unsigned)pulse_us[2], (unsigned)pulse_us[3]);
+void lora_telemetry_init(void)
+{
+    sequence = 0U;
+    next_keepalive_ms = 0U;
+    next_telemetry_ms = 0U;
+    pause_until_ms = 0U;
+}
 
+void lora_telemetry_pause(void)
+{
+    pause_until_ms = HAL_GetTick() + 500U;
+}
 
-  /* 组装距离、阶段、两轴倍率、估计速度和剩余时间，末尾保留空格。 */
-  // int len = snprintf(g_tx_buf, sizeof(g_tx_buf),
-  //   "PH%d DIST%u GY%.3f V%.3f TG%.3f ",
-  //   (int)dd->phase,(unsigned)distance_dm, (double)yaw_gain,
-  //   (double)dd->V_est, (double)dd->tgo_s);
+void lora_telemetry_process(void)
+{
+    const uint32_t now = HAL_GetTick();
+    if (!deadline_reached(now, pause_until_ms)) return;
+    if (deadline_reached(now, next_keepalive_ms)) {
+        if (send_keepalive()) next_keepalive_ms = now + KEEPALIVE_PERIOD_MS;
+        else next_keepalive_ms = now + 50U;
+    }
 
-  /* 格式化失败或报文被截断时跳过，避免 DMA 读取缓冲区之外的数据。 */
-  if (len <= 0 || (size_t)len >= sizeof(g_tx_buf)) {
-    return;
-  }
-
-  /* ── DMA 发送 (非阻塞) ── */
-  HAL_UART_Transmit_DMA(&huart1, (uint8_t *)g_tx_buf, (uint16_t)len);
+    const dart_data_t *data = dart_data_get();
+    if (data == NULL || !deadline_reached(now, next_telemetry_ms)) return;
+    imu_log_info_t log_info;
+    imu_log_get_info(&log_info);
+    const uint32_t period = log_info.state == IMU_LOG_RECORDING
+                          || log_info.state == IMU_LOG_FINALIZING
+                          ? LOGGING_TELEMETRY_PERIOD_MS : TELEMETRY_PERIOD_MS;
+    next_telemetry_ms = now + (send_flight_telemetry(data) ? period : 50U);
 }

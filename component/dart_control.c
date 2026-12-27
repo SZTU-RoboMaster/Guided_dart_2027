@@ -7,9 +7,11 @@
 #include "control_allocation.h"
 #include "servo.h"
 #include "flight_state.h"
+#include "imu_calibration.h"
 #include "guidance.h"
+#include "rl_guidance_policy.h"
 #include "vision_link.h"
-#include "lora_telemetry.h"
+#include "imu_log.h"
 #include "main.h"
 #include "tim.h"
 #include <math.h>
@@ -33,6 +35,7 @@ static bool dist_first_latched;
 
 static volatile uint8_t control_pending;
 static volatile uint32_t overrun_count;
+static volatile uint32_t sample_sequence;
 static bool ready;
 static dart_status_t status;
 static uint32_t last_vision_generation;
@@ -128,7 +131,11 @@ static float acceleration_correction_weight(float accel_mag,
     if (accel_g < DART_AHRS_ACCEL_MIN_G || accel_g > DART_AHRS_ACCEL_MAX_G) {
         return 0.0f;
     }
-    if (phase == PHASE_IDLE || phase == PHASE_ARMED) return 1.0f;
+    /* 仅地面和结束阶段使用完整重力修正；低角速度不能证明飞行中静止。
+     * 飞行阶段沿用 master 的保护：发射时关闭，其余阶段保持低权重。 */
+    if (phase == PHASE_IDLE || phase == PHASE_ARMED || phase == PHASE_END) {
+        return 1.0f;
+    }
     if (phase == PHASE_LAUNCH) return 0.0f;
     return DART_AHRS_INFLIGHT_ACCEL_WEIGHT;
 }
@@ -154,34 +161,23 @@ dart_status_t dart_control_init(void)
     memset(&data, 0, sizeof(data));
     memset(&last_guidance, 0, sizeof(last_guidance));
     servo_init();
+    vision_link_init();
     imu_init();
-  /* 未通过静止校准时保留启动偏转，不回中表示就绪。 */
-  if (!imu_calibrate_gyro_bias()) {
-    status = DART_ERR_IMU_CALIBRATION;
-    return status;
-  }
+    if (!imu_is_available()) {
+        /* 传感器故障时保持控制输出停用，但保留 LoRa 遥测和升级服务。 */
+        ready = false;
+        status = DART_ERR_IMU_READ;
+        return status;
+    }
+    /* 优先恢复外挂 Flash 中的一次性校准结果；没有记录时等待上位机指令。 */
+    (void)imu_calibration_load();
+    /* 不在上电路径同步执行陀螺校准，避免阻塞 LoRa 收发和 OTA 服务。 */
     ahrs_init(&ahrs, DART_AHRS_KP_GROUND, DART_AHRS_KI_GROUND,
               DART_CONTROL_DT);
     ballistic_estimator_init(&ballistic_estimator);
 
-    /* 解锁前先在台架上等待姿态估计稳定。 */
-    for (uint32_t i = 0; i < 300U; ++i) {
-        imu_data_t imu;
-        if (imu_read(&imu)) {
-            float p, q, r, ax, ay, az;
-            map_sensor_to_body(&imu, &p, &q, &r, &ax, &ay, &az);
-            ahrs_update_weighted(&ahrs, p, q, r, ax, ay, az, 1.0f);
-        }
-        HAL_Delay(1U);
-    }
-
-    /* 预热结束即刷新一次姿态并捕获发射基准: 待发射阶段的基准由 process 持续
-     * 刷新, 进入 LAUNCH 后立即冻结。 */
-    data.roll = ahrs_get_roll(&ahrs);
-    data.pitch = ahrs_get_pitch(&ahrs);
-    data.yaw = ahrs_get_yaw(&ahrs);
-    capture_flight_reference();
-
+    /* 不在启动路径阻塞 300ms 预热，避免阻塞 LoRa 遥测与 OTA 服务；
+     * 待发射阶段在 process 持续刷新姿态基准，进入 LAUNCH 后冻结。 */
     rate_control_init(&rate_controller, DART_CONTROL_DT,
                       DART_RATE_KP_P, DART_RATE_KP_Q, DART_RATE_KP_R,
                       DART_RATE_KD_P, DART_RATE_KD_Q, DART_RATE_KD_R);
@@ -190,10 +186,9 @@ dart_status_t dart_control_init(void)
     guidance_init(&guidance);
     flight_state_init(&flight_state);
     flight_state_arm(&flight_state);
-    vision_link_init();
-
     control_pending = 0U;
     overrun_count = 0U;
+    sample_sequence = 0U;
     last_vision_generation = 0U;
     have_capture_time = false;
     have_valid_target = false;
@@ -215,6 +210,7 @@ dart_status_t dart_control_init(void)
 void dart_control_timer_isr(void)
 {
     if (!ready) return;
+    ++sample_sequence;
     if (control_pending != 0U) {
         overrun_count++;
         status = DART_ERR_CONTROL_OVERRUN;
@@ -289,10 +285,12 @@ void dart_control_process(void)
     if (!ready || control_pending == 0U) return;
     __disable_irq();
     control_pending = 0U;
+    const uint32_t sequence = sample_sequence;
     __enable_irq();
 
     imu_data_t imu;
     if (!imu_read(&imu)) {
+        ++data.imu_read_failures;
         /* 单次 SPI 失败最常见于发射瞬间的 EMI 毛刺。不复位舵面, 走
          * "零横向力矩 + 保留滚转"的降级输出, 详见 imu_fallback_output()。 */
         status = DART_ERR_IMU_READ;
@@ -301,6 +299,7 @@ void dart_control_process(void)
         imu_fallback_output();
         return;
     }
+    status = DART_OK;
 
     /* 读取成功: 清零连续失败计数, 并从 IMU 读取故障中恢复。 */
     data.imu_fail_consecutive = 0U;
@@ -308,14 +307,39 @@ void dart_control_process(void)
         status = DART_OK;
     }
 
+    memcpy(data.raw_sensor, imu.raw_sensor, sizeof(data.raw_sensor));
+    data.sample_timestamp_ms = imu.sample_timestamp_ms;
+    data.sample_sequence = sequence;
+    data.control_overruns = overrun_count;
+    data.sample_flags = 0U;
+    for (uint32_t axis = 0U; axis < 6U; ++axis) {
+        /* 在滤波前判断近量程，避免尖峰被低通削弱后失去诊断依据。 */
+        if (imu.raw_sensor[axis] >= 32700 || imu.raw_sensor[axis] <= -32700) {
+            data.sample_flags |= axis < 3U ? 1U : 2U;
+        }
+    }
+
     map_sensor_to_body(&imu, &data.p, &data.q, &data.r,
                        &data.ax, &data.ay, &data.az);
+    guidance_record_gyro(&guidance, data.p, data.q, data.r);
     data.accel_mag = sqrtf(data.ax * data.ax + data.ay * data.ay
                          + data.az * data.az);
 
     flight_phase_t phase_before = flight_state.phase;
     flight_state_update(&flight_state, data.accel_mag, DART_CONTROL_DT);
-    ahrs_update_weighted(&ahrs, data.p, data.q, data.r,
+    /* 地面静止时抑制零漂；飞行中的小角速度也可能是真实运动，必须保留。
+     * 结束态仍允许地面观测；这不是六轴 IMU 的绝对静止或航向判定。 */
+    const float gyro_mag = sqrtf(data.p * data.p + data.q * data.q + data.r * data.r);
+    const bool ground_phase = flight_state.phase == PHASE_IDLE
+                           || flight_state.phase == PHASE_ARMED
+                           || flight_state.phase == PHASE_END;
+    const bool ahrs_stationary = ground_phase
+                              && fabsf(data.accel_mag - 9.80665f) < 0.25f
+                              && gyro_mag < 0.015f;
+    const float ahrs_p = ahrs_stationary ? 0.0f : data.p;
+    const float ahrs_q = ahrs_stationary ? 0.0f : data.q;
+    const float ahrs_r = ahrs_stationary ? 0.0f : data.r;
+    ahrs_update_weighted(&ahrs, ahrs_p, ahrs_q, ahrs_r,
                          data.ax, data.ay, data.az,
                          acceleration_correction_weight(data.accel_mag,
                                                         flight_state.phase));
@@ -411,6 +435,10 @@ void dart_control_process(void)
     data.ballistic_valid = false;
 #endif
 
+    /* 在本周期姿态、速度和状态均更新后复制一份原始 IMU 快照；这里只写
+     * RAM 缓冲，外挂 Flash 的页写入由 app_runtime_process 批量完成。 */
+    imu_log_capture(&data);
+
     float p_cmd = 0.0f, q_cmd = 0.0f, r_cmd = 0.0f;
     float tgo_s = last_guidance.t_go_s > 0.0f ? last_guidance.t_go_s : 1.5f;
     bool guidance_fresh = false;   /* 本周期是否刚重新解算过制导 */
@@ -484,9 +512,39 @@ void dart_control_process(void)
 
   /* 每周期从制导基础指令计算，避免在相邻视觉帧之间重复累乘增益。
    * 自稳、捕获和失效保护阶段保持各自原有的指令与阻尼行为。 */
+  static float rl_prev_p_cmd = 0.0f;
+  static float rl_prev_q_cmd = 0.0f;
+  static float rl_prev_r_cmd = 0.0f;
   if (flight_state.phase == PHASE_GUIDE || flight_state.phase == PHASE_COAST) {
     guidance_apply_tgo_gain(tgo_s, &q_cmd, &r_cmd);
+#if DART_RL_RESIDUAL_ENABLE
+    rl_guidance_obs_t rl_obs;
+    rl_obs.flight_roll_rad  = data.flight_roll;
+    rl_obs.flight_pitch_rad = data.flight_pitch;
+    rl_obs.p_rad_s          = data.p;
+    rl_obs.q_rad_s          = data.q;
+    rl_obs.r_rad_s          = data.r;
+    rl_obs.los_yaw_rad      = last_guidance.los_yaw;
+    rl_obs.los_pitch_rad    = last_guidance.los_pitch;
+    rl_obs.los_yaw_rate     = last_guidance.los_yaw_rate;
+    rl_obs.los_pitch_rate   = last_guidance.los_pitch_rate;
+    rl_obs.vision_locked    = guidance.target_initialized;
+    rl_obs.vision_age_ms    = target_age_ms;
+    rl_obs.tgo_s            = tgo_s;
+    rl_obs.v_est_mps        = data.V_est;
+    rl_obs.prev_p_cmd       = rl_prev_p_cmd;
+    rl_obs.prev_q_cmd       = rl_prev_q_cmd;
+    rl_obs.prev_r_cmd       = rl_prev_r_cmd;
+    float rl_dp = 0.0f, rl_dq = 0.0f, rl_dr = 0.0f;
+    rl_guidance_infer(&rl_obs, (uint8_t)flight_state.phase, &rl_dp, &rl_dq, &rl_dr);
+    p_cmd = clampf(p_cmd + DART_RL_RESIDUAL_SCALE * rl_dp, -DART_GUIDANCE_ROLL_RATE_LIMIT, DART_GUIDANCE_ROLL_RATE_LIMIT);
+    q_cmd = clampf(q_cmd + DART_RL_RESIDUAL_SCALE * rl_dq, -DART_GUIDANCE_RATE_LIMIT, DART_GUIDANCE_RATE_LIMIT);
+    r_cmd = clampf(r_cmd + DART_RL_RESIDUAL_SCALE * rl_dr, -DART_GUIDANCE_RATE_LIMIT, DART_GUIDANCE_RATE_LIMIT);
+#endif
   }
+  rl_prev_p_cmd = p_cmd;
+  rl_prev_q_cmd = q_cmd;
+  rl_prev_r_cmd = r_cmd;
 
   data.tgo_s = tgo_s;
   data.q_cmd = q_cmd;
@@ -517,6 +575,8 @@ void dart_control_process(void)
                         p_cmd, q_cmd, r_cmd,
                         data.p, data.q, data.r,
                         &mx, &my, &mz);
+    rate_control_get_accel(&rate_controller,
+                           &data.p_accel, &data.q_accel, &data.r_accel);
 
     if (flight_state.phase == PHASE_STABILIZE
     || flight_state.phase == PHASE_ACQUIRE) {
@@ -528,7 +588,6 @@ void dart_control_process(void)
     ca_allocate(&allocator, mx, my, mz, data.V_est,
                 delta, &saturated);
     servo_set_all_delta(delta);
-    lora_telemetry_send();
     (void)saturated;
 }
 

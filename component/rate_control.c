@@ -55,6 +55,15 @@ void rate_control_update(rate_controller_t *rc,
     *mz = clampf(*mz, rc->output_limit);
 }
 
+void rate_control_get_accel(const rate_controller_t *rc,
+                            float *p_accel, float *q_accel, float *r_accel)
+{
+    if (rc == NULL) return;
+    if (p_accel != NULL) *p_accel = rc->p_accel_lpf;
+    if (q_accel != NULL) *q_accel = rc->q_accel_lpf;
+    if (r_accel != NULL) *r_accel = rc->r_accel_lpf;
+}
+
 void rate_control_reset(rate_controller_t *rc)
 {
     rc->p_accel_lpf = rc->q_accel_lpf = rc->r_accel_lpf = 0.0f;
