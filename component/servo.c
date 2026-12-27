@@ -23,6 +23,7 @@
 
 static bool     servo_initialized = false;
 static float    last_delta[SERVO_COUNT] = {0.0f, 0.0f, 0.0f, 0.0f};
+volatile uint16_t g_servo_pulse_us[SERVO_COUNT] = {0U, 0U, 0U, 0U};
 static const uint16_t center_us[SERVO_COUNT] = {
     DART_SERVO_1_CENTER_US, DART_SERVO_2_CENTER_US,
     DART_SERVO_3_CENTER_US, DART_SERVO_4_CENTER_US
@@ -75,6 +76,7 @@ static inline float pulse_to_delta(uint8_t index, uint16_t pulse)
 static inline void tim3_ch1_set(uint16_t ccr)
 {
     TIM3->CCR1 = (uint32_t)ccr;
+    g_servo_pulse_us[0] = ccr;
 }
 
 /**
@@ -83,6 +85,7 @@ static inline void tim3_ch1_set(uint16_t ccr)
 static inline void tim3_ch2_set(uint16_t ccr)
 {
     TIM3->CCR2 = (uint32_t)ccr;
+    g_servo_pulse_us[1] = ccr;
 }
 
 /**
@@ -91,6 +94,7 @@ static inline void tim3_ch2_set(uint16_t ccr)
 static inline void tim4_ch1_set(uint16_t ccr)
 {
     TIM4->CCR1 = (uint32_t)ccr;
+    g_servo_pulse_us[2] = ccr;
 }
 
 /**
@@ -99,6 +103,7 @@ static inline void tim4_ch1_set(uint16_t ccr)
 static inline void tim4_ch2_set(uint16_t ccr)
 {
     TIM4->CCR2 = (uint32_t)ccr;
+    g_servo_pulse_us[3] = ccr;
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -107,18 +112,19 @@ static inline void tim4_ch2_set(uint16_t ccr)
 
 void servo_init(void)
 {
-    /* ── 启动 TIM3 PWM 通道 ── */
-    HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);   /* PB4 */
-    HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2);   /* PB5 */
+  const float startup_delta = fmaxf(-DART_SERVO_DELTA_LIMIT,
+      fminf(DART_SERVO_STARTUP_DELTA, DART_SERVO_DELTA_LIMIT));
+  servo_initialized = true;
 
-    /* ── 启动 TIM4 PWM 通道 ── */
-    HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1);   /* PB6 */
-    HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_2);   /* PB7 */
-
-    /* ── 所有舵机回中 ── */
-    servo_all_center();
-
-    servo_initialized = true;
+  /* 先装载启动偏转，再开启 PWM，避免先输出一次中位或零脉宽。
+   * 初始化期间由定时器持续输出，完成校准后由主控制初始化流程回中。 */
+  for (uint8_t i = 0U; i < SERVO_COUNT; i++) {
+    servo_set_delta(i, startup_delta);
+  }
+  HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1);
+  HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_2);
+  HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1);
+  HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_2);
 }
 
 
@@ -205,4 +211,7 @@ void servo_get_pulse_us(uint16_t pulse_out[4])
     pulse_out[1] = (uint16_t)TIM3->CCR2;
     pulse_out[2] = (uint16_t)TIM4->CCR1;
     pulse_out[3] = (uint16_t)TIM4->CCR2;
+    for (int i = 0; i < SERVO_COUNT; i++) {
+        g_servo_pulse_us[i] = pulse_out[i];
+    }
 }

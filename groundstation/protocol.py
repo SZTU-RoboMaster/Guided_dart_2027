@@ -35,6 +35,7 @@ MSG_TELEMETRY = 0x01
 MSG_KEEPALIVE = 0x02
 MSG_DEVICE_INFO = 0x13
 MSG_CALIBRATE_GYRO = 0x14
+MSG_SELF_TEST = 0x15
 MSG_UPDATE_BEGIN = 0x20
 MSG_UPDATE_DATA = 0x21
 MSG_UPDATE_END = 0x22
@@ -48,8 +49,10 @@ MSG_LOG_INFO = 0x32
 MSG_LOG_READ = 0x33
 MSG_LOG_DATA = 0x34
 TELEMETRY_FLAG_SPEED_ESTIMATED = 0x08
-# 固件弹道估计器提供了速度方向时，cx/cy 分别是偏航/俯仰（rad×1000）。
+# 原始日志中的速度方向字段仍使用 cx/cy，实时遥测的视觉偏角使用独立标志。
 TELEMETRY_FLAG_VELOCITY_DIRECTION = 0x10
+# cx/cy 在该标志下承载补偿后的视觉 LOS 偏角，单位为毫弧度。
+TELEMETRY_FLAG_LOS_ANGLES = 0x20
 # 固件没有真实空速传感器时，5 m/s 只是模型下限。低速遥测采用保守的
 # 手持移动标定值，避免把下限直接积分成数十米；真实速度大于下限时仍使用遥测值。
 LOW_SPEED_ESTIMATE_MPS = 0.23
@@ -173,10 +176,38 @@ class Telemetry:
     flight_time: float
     speed: float
     timestamp_ms: int
+    sample_sequence: int | None = None
+    sample_timestamp_ms: int | None = None
+    raw_sensor: tuple[int, ...] | None = None
+    temp_c: float | None = None
+    imu_read_failures: int | None = None
+    control_overruns: int | None = None
+    sample_flags: int | None = None
+    los_yaw: float | None = None
+    los_pitch: float | None = None
+    vision_fps: float | None = None
+
+
+def log_diagnostics_from_csv(row: dict) -> dict:
+    """兼容旧 CSV 的缺省诊断列，不用零冒充没有记录的数据。"""
+    import ast
+    result = {name: int(row[name]) if row.get(name) else None for name in (
+        "sample_sequence", "sample_timestamp_ms", "imu_read_failures",
+        "control_overruns", "sample_flags")}
+    result["temp_c"] = float(row["temp_c"]) if row.get("temp_c") else None
+    raw = ast.literal_eval(row["raw_sensor"]) if row.get("raw_sensor") else None
+    if raw is not None and (not isinstance(raw, (tuple, list)) or len(raw) != 7
+                           or any(type(value) is not int or not -32768 <= value <= 32767 for value in raw)):
+        raise ValueError("原始 IMU 字段必须包含七个 16 位整数")
+    result["raw_sensor"] = tuple(raw) if raw is not None else None
+    return result
 
 
 def raw_imu_log_prefix_length(samples: list[Telemetry]) -> int:
     """识别旧版 CSV 开头的 200 Hz 原始日志，排除后接的实时遥测。"""
+    if samples and samples[0].sample_sequence is not None:
+        return next((index for index, sample in enumerate(samples)
+                     if sample.sample_sequence is None), len(samples))
     if len(samples) < 101:
         return 0
     probe = samples[:101]
@@ -240,7 +271,9 @@ def decode_telemetry(frame: Frame) -> Telemetry | None:
     speed = struct.unpack_from("<H", data, 42)[0] / 100.0
     return Telemetry(phase, flags, cx, cy, p, q, r, p_accel, q_accel, r_accel,
                      roll, pitch, yaw, ax, ay, az, servos, tgo, flight_time,
-                     speed, frame.timestamp_ms)
+                     speed, frame.timestamp_ms,
+                     los_yaw=cx / 1000.0 if flags & TELEMETRY_FLAG_LOS_ANGLES else None,
+                     los_pitch=cy / 1000.0 if flags & TELEMETRY_FLAG_LOS_ANGLES else None)
 
 
 def build_log_start(sample_rate_hz: int = 200) -> bytes:
@@ -271,15 +304,16 @@ def parse_log_info(frame: Frame) -> ImuLogInfo | None:
     return ImuLogInfo(state, sample_rate, record_size, record_count, data_bytes)
 
 
-def decode_imu_log_records(data: bytes) -> list[Telemetry]:
-    """校验并解码 32 字节原始日志记录，转换为现有轨迹输入格式。"""
+def decode_imu_log_records(data: bytes, record_size: int = 32) -> list[Telemetry]:
+    """解码旧版 32 字节及新版 64 字节日志；诊断字段不作为位置观测。"""
+    if record_size not in (32, 64) or len(data) % record_size:
+        raise ValueError("日志记录长度不支持或末条记录不完整")
     records: list[Telemetry] = []
-    record_size = 32
     first_timestamp: int | None = None
     for offset in range(0, len(data) - record_size + 1, record_size):
         record = data[offset:offset + record_size]
-        expected = struct.unpack_from("<H", record, 30)[0]
-        if crc16(record[:30]) != expected:
+        expected = struct.unpack_from("<H", record, record_size - 2)[0]
+        if crc16(record[:-2]) != expected:
             continue
         (timestamp_ms, ax, ay, az, p, q, r, roll, pitch, yaw,
          velocity_yaw, velocity_pitch, speed, phase, log_flags) = struct.unpack(
@@ -300,6 +334,13 @@ def decode_imu_log_records(data: bytes) -> list[Telemetry]:
             0.0, 0.0, 0.0, roll / 1000.0, pitch / 1000.0, yaw / 1000.0,
             ax / 100.0, ay / 100.0, az / 100.0, (0, 0, 0, 0), 0.0, flight_time,
             speed / 100.0, timestamp_ms))
+        if record_size == 64:
+            extra = struct.unpack_from("<II7hIIH", record, 30)
+            sample = records[-1]
+            sample.sample_sequence, sample.sample_timestamp_ms = extra[:2]
+            sample.raw_sensor = extra[2:9]
+            sample.temp_c = 25.0 + extra[8] / 128.0
+            sample.imu_read_failures, sample.control_overruns, sample.sample_flags = extra[9:]
     return records
 
 
@@ -372,6 +413,11 @@ def build_param_read(param_id: int) -> bytes:
 def build_device_info() -> bytes:
     """请求设备信息，用于在不改变控制状态的情况下测试 LoRa 闭环。"""
     return build_frame(MSG_DEVICE_INFO, 0)
+
+
+def build_self_test() -> bytes:
+    """请求主控执行一次硬件自检并返回各项结果位。"""
+    return build_frame(MSG_SELF_TEST, 0)
 
 
 def build_calibrate_gyro() -> bytes:
@@ -588,6 +634,23 @@ def inertial_capture_warnings(samples: list[Telemetry]) -> list[str]:
     if not samples:
         return []
     warnings = []
+    diagnosed = [sample for sample in samples if sample.sample_sequence is not None]
+    if diagnosed:
+        gaps = sum(max(0, ((current.sample_sequence - previous.sample_sequence) & 0xFFFFFFFF) - 1)
+                   for previous, current in zip(diagnosed, diagnosed[1:])
+                   if current.timestamp_ms >= previous.timestamp_ms
+                   and ((current.sample_sequence - previous.sample_sequence) & 0xFFFFFFFF) < 0x80000000)
+        clipped = sum(bool(sample.sample_flags) for sample in diagnosed)
+        if gaps:
+            warnings.append(f"采样序号缺失 {gaps} 拍，不能将插值当作真实样本")
+        if clipped:
+            warnings.append(f"原码接近传感器量程 {clipped} 帧，检查冲击或振动")
+        for field, label in (("imu_read_failures", "IMU 读取失败"), ("control_overruns", "控制周期超时")):
+            increments = sum(max(0, getattr(current, field) - getattr(previous, field))
+                             for previous, current in zip(diagnosed, diagnosed[1:])
+                             if getattr(current, field) is not None and getattr(previous, field) is not None)
+            if increments:
+                warnings.append(f"记录期间{label} {increments} 次")
     intervals = [current.timestamp_ms - previous.timestamp_ms
                  for previous, current in zip(samples, samples[1:])
                  if current.timestamp_ms > previous.timestamp_ms]

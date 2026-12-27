@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1] / "groundstation"))
 from protocol import (Telemetry, TELEMETRY_FLAG_SPEED_ESTIMATED,
                       estimate_inertial_trajectory, estimate_trajectory,
-                      raw_imu_log_prefix_length)  # noqa: E402
+                      raw_imu_log_prefix_length, log_diagnostics_from_csv)  # noqa: E402
 
 
 def load(path: Path) -> list[Telemetry]:
@@ -25,7 +25,8 @@ def load(path: Path) -> list[Telemetry]:
                 float(row["roll"]), float(row["pitch"]), float(row["yaw"]),
                 float(row["ax"]), float(row["ay"]), float(row["az"]),
                 tuple(ast.literal_eval(row["servos"])), float(row["tgo"]),
-                float(row["flight_time"]), float(row["speed"]), int(row["timestamp_ms"])))
+                float(row["flight_time"]), float(row["speed"]), int(row["timestamp_ms"]),
+                **log_diagnostics_from_csv(row)))
     return result
 
 

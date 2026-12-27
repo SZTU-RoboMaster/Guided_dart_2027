@@ -7,7 +7,7 @@
 #include "dart_data.h"
 
 /* 原始 IMU 日志固定写入外挂 Flash 的独立区域，不与 OTA 槽位重叠。 */
-#define IMU_LOG_RECORD_SIZE 32U
+#define IMU_LOG_RECORD_SIZE 64U
 #define IMU_LOG_SAMPLE_RATE_HZ 200U
 
 typedef enum {
@@ -34,6 +34,12 @@ typedef struct {
     uint16_t speed_cms;
     uint8_t phase;
     uint8_t flags;
+    uint32_t sample_sequence;
+    uint32_t sample_timestamp_ms;
+    int16_t raw_sensor[7];
+    uint32_t imu_read_failures;
+    uint32_t control_overruns;
+    uint16_t sample_flags;
     uint16_t crc16;
 } __attribute__((packed)) imu_log_record_t;
 

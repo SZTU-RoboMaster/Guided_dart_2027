@@ -96,6 +96,11 @@ fps、valid、cx、cy、r、conf、dist、blobs
 | `DART_CAMERA_YAW_OFFSET_RAD/PITCH_OFFSET_RAD` | 相机安装角补偿；只修正固定安装误差 |
 | `DART_CAMERA_PIPELINE_DELAY_S` | 视觉采集到 STM32 收帧的预测延迟；偏小会滞后，偏大会超前过度 |
 | `DART_SERVO_DELAY_S` | 舵面执行延迟；偏小会滞后，偏大会造成相位超前过量 |
+| `DART_GUIDANCE_COAST_MODE` | 丢帧处理方案；0 保持旧角速度指令并衰减，1 根据 LOS 状态和当前机体角速度预测相对视线 |
+| `DART_GUIDANCE_PREDICT_HOLD_MAX_MS` | 预测最长时长；超时后俯仰/偏航指令归零，由内环提供阻尼 |
+| `DART_GUIDANCE_PREDICT_MAX_STEP_MS` | 允许的相邻预测控制周期最大间隔；超出即退出预测 |
+| `DART_GUIDANCE_PREDICT_RATE_UNCERTAINTY_RAD_S`、`DART_GUIDANCE_PREDICT_ACCEL_UNCERTAINTY_RAD_S2` | 预测误差增长界限的假设值；需要按目标运动与飞行日志验证 |
+| `DART_GUIDANCE_PREDICT_UNCERTAINTY_LIMIT_RAD` | 预测误差上界；达到阈值后俯仰/偏航指令归零 |
 
 ### 制导和滤波参数
 
@@ -109,8 +114,18 @@ fps、valid、cx、cy、r、conf、dist、blobs
 | `DART_GUIDANCE_FILTER_RATE_TAU_S` | LOS 角速度低通时间常数；增大更平滑但滞后更大 |
 | `DART_GUIDANCE_FILTER_DD_TAU_S` | LOS 角加速度差分低通；增大可抑制停止瞬态反向尖峰 |
 | `DART_GUIDANCE_RATE_LIMIT` | `q/r` 指令限幅；过低跟不上，过高会把内环推入饱和 |
-| `DART_GUIDANCE_PITCH_BIAS_RATE` | 固定俯仰角速度偏置；只用于重复的系统性落高/落低，最后调 |
-| `DART_GUIDANCE_NEAR_TGO_S/FAR_TGO_S` | `t_go` 对应的远近端权重调度；依据实测捕获时刻回填 |
+| `DART_GUIDANCE_PITCH_BIAS_RATE` | 基础俯仰角速度偏置；也乘反比增益，最后调 |
+| `DART_GUIDANCE_NEAR_TGO_S/FAR_TGO_S` | 仅在 `CAPTURE_DECAY_ENABLE=1` 时衰减捕获项；当前开关为 0 |
+| `DART_GUIDANCE_TGO_EST_MIN_S/EST_MAX_S` | 新帧、模型兜底和丢帧保持共用的 `T_go` 范围；当前为 0.03～2.3 s |
+| `DART_GUIDANCE_TGO_PITCH_REFERENCE_S` / `TGO_YAW_REFERENCE_S` | 两轴独立参考时间，当前均为 1.0 s；提高某轴参考时间会增大该轴未限幅时的倍率 |
+| `DART_GUIDANCE_TGO_MIN_S` | 反比增益的分母下限，当前为 0.05 s；不改变 `TG` 的估计范围 |
+| `DART_GUIDANCE_TGO_PITCH_GAIN_MAX` / `TGO_YAW_GAIN_MAX` | 两轴独立最大倍率，当前均为 3.0；实际输出仍受角速度、力矩和舵面限幅 |
+
+GUIDE/COAST 在进入内环前，分别对基础 `q_cmd/r_cmd` 乘各自的 `g_axis=min(T_ref_axis/max(t_go,T_min),G_max_axis)`，每周期只施加一次。俯仰参数只调度 `q_cmd`，偏航参数只调度 `r_cmd`。滚转、自稳/捕获及失效保护指令不使用此增益，角速度内环的反馈和阻尼系数保持原值。原四档分配权重调度已删除，改用固定 `DART_CA_*_WEIGHT`。LoRa 的 `QCMD` 显示反比增益和角速度限幅后的俯仰指令；比较响应时同时记录 `TG` 与实测 `Q`。
+
+预测保持模式说明：`DART_GUIDANCE_COAST_MODE=0` 保持现有实现，`=1` 时每个控制周期使用最近 LOS 角、角速度、角加速度和当前机体角速度，外推当前相对视线并重新计算制导指令。OpenMV 时间戳只用于帧间隔；它与 STM32 时钟没有同步基准，因此失联年龄使用 STM32 本地接收帧龄并加相机处理延迟。预测指令按时间和误差上界逐渐衰减；超过 `PREDICT_HOLD_MAX_MS`、误差上限或控制周期保护后，`q_cmd/r_cmd` 置零，滚转保持继续工作。
+
+测试时固定相同目标运动和发射条件，分别运行模式 0 与模式 1；记录丢帧时的 LOS 估计、`q_cmd/r_cmd`、实际 `q/r`、舵面输出和恢复跟踪后的指令跳变。重点检查预测期间目标是否仍在视场、是否出现错误方向修正，以及预测退出后角速度是否平稳阻尼。先在静止目标和短时遮挡台架测试，再逐步测试移动/停止目标；不应直接把 120 ms 当作已验证的可用保持时长。
 
 ### 角速度内环、舵机和分配参数
 
@@ -127,6 +142,7 @@ fps、valid、cx、cy、r、conf、dist、blobs
 | `DART_SERVO_RATE_LIMIT_PER_S` | 舵面变化速率；过低产生明显滞后 |
 | `DART_B_ROLL/PITCH/YAW_1..4` | 控制分配矩阵；决定每个轴由哪些舵面、以多大相对效能产生 |
 | `DART_Q_NOMINAL_SPEED_MPS` | 动压缩放基准；速度估计偏差会平方影响控制权限 |
+| `DART_CA_ROLL/PITCH/YAW_WEIGHT` | 固定分配误差权重；不按 `t_go` 分档，不直接作为指令倍数 |
 
 ## 5. 制导方向反了时怎么改
 
@@ -161,7 +177,7 @@ fps、valid、cx、cy、r、conf、dist、blobs
 5. LOS 符号与滚转补偿；
 6. 置零 `K_CAPTURE`、`K_ACCEL_FEED`、`PITCH_BIAS_RATE`，从较小 `NAV_RATIO` 开始调；
 7. 逐步加入 `K_CAPTURE`，再加入 `K_ACCEL_FEED`；
-8. 最后按重复落点误差调 `PITCH_BIAS_RATE`，并按实测捕获时刻回填 `NEAR_TGO/FAR_TGO`；
+8. 分别验证两轴参考时间、增益上限和公共 `TGO_MIN_S` 对应的连续响应与限幅，再调 `PITCH_BIAS_RATE`；仅开启捕获项衰减时回填 `NEAR_TGO/FAR_TGO`；
 9. 每次只改一个参数，至少重复 3 次再判断趋势，完整任务剖面至少重复 5 次。
 
 ## 7. 视觉制导容易超调时的诊断与调参

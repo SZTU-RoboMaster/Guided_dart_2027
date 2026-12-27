@@ -21,6 +21,7 @@ from protocol import (  # noqa: E402
     Telemetry,
     build_frame,
     build_calibrate_gyro,
+    build_self_test,
     build_update_data,
     crc16,
     estimate_trajectory,
@@ -45,9 +46,12 @@ from protocol import (  # noqa: E402
     MSG_LOG_INFO,
     MSG_LOG_READ,
     MSG_LOG_DATA,
+    MSG_SELF_TEST,
     MSG_LOG_STOP,
     TELEMETRY_FLAG_SPEED_ESTIMATED,
     TELEMETRY_FLAG_VELOCITY_DIRECTION,
+    TELEMETRY_FLAG_LOS_ANGLES,
+    decode_telemetry,
     phase_name,
     parse_ack,
     validate_app_image,
@@ -120,7 +124,7 @@ def test_capture_buttons() -> None:
         assert len(station.trajectory_samples) == 4000
         assert station.capture_state == "idle"
         station.capture_progress_var.set.assert_called_with(100)
-        station.plot_canvas.draw.assert_called_once()
+        assert station._show_telemetry.call_count >= 1
         station._start_trajectory_capture()
         station._finish_trajectory_capture()
         assert station.capture_state == "starting" and station.finish_requested
@@ -130,13 +134,28 @@ def test_capture_buttons() -> None:
         assert worker.return_value.start.call_count == 4
 
 
+def test_diagnostics_protocol() -> None:
+    """自检请求和实时视觉偏角字段必须能被上位机识别。"""
+    request = build_self_test()
+    parsed = FrameParser().feed(request)
+    assert len(parsed) == 1 and parsed[0].message_type == MSG_SELF_TEST
+    payload = bytearray(44)
+    payload[0] = 3
+    payload[1] = TELEMETRY_FLAG_LOS_ANGLES
+    struct.pack_into("<hh", payload, 2, 1000, -500)
+    telemetry = decode_telemetry(Frame(1, 0, 0, bytes(payload)))
+    assert telemetry is not None
+    assert abs((telemetry.los_yaw or 0.0) - 1.0) < 1e-6
+    assert abs((telemetry.los_pitch or 0.0) + 0.5) < 1e-6
+
+
 def assert_fitting_progress(station) -> None:
     """绘图执行期间不能提前宣称拟合已完成。"""
     if station.capture_state == "fitting":
         station.capture_progress_var.set.assert_called_with(99)
 
 
-def test_burst_download() -> None:
+def test_burst_download(record_size: int = 32) -> None:
     """批量下载必须覆盖整段日志，包括末尾不足 40 字节的记录。"""
     from main import GroundStation
 
@@ -144,6 +163,8 @@ def test_burst_download() -> None:
     for index in range(11):
         body = struct.pack("<IhhhhhhhhhhhHBB", index * 5, 0, 0, -981,
                            0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0)
+        if record_size == 64:
+            body += struct.pack("<II7hIIH", index, index * 5, 1, 2, 3, 4, 5, 6, 128, 0, 0, 0)
         records.append(body + struct.pack("<H", crc16(body)))
     raw = b"".join(records)
     replies = []
@@ -167,7 +188,7 @@ def test_burst_download() -> None:
     station.serial_port.write.side_effect = write
     station.log_lock = threading.Lock()
     station._wait_ack = Mock(return_value=(MSG_LOG_STOP, 0, 0))
-    station._wait_log_info = Mock(return_value=ImuLogInfo(2, 200, 32, 11, len(raw)))
+    station._wait_log_info = Mock(return_value=ImuLogInfo(2, 200, record_size, 11, len(raw)))
     station._wait_frame = Mock(side_effect=lambda *_args, **_kwargs: replies.pop(0))
     station.after = lambda _delay, callback, *args: callback(*args)
     station._accept_downloaded_log = Mock()
@@ -178,7 +199,10 @@ def test_burst_download() -> None:
     station._raw_log_stop_worker()
     station._capture_download_failed.assert_not_called()
     assert len(station._accept_downloaded_log.call_args.args[0]) == 11
-    assert len(requests) == 2 and requests[0][5] == 8 and len(requests[1]) == 5
+    assert requests[0][5] == 8
+    assert sum(packet[4] * (packet[5] if len(packet) == 6 else 1) for packet in requests) == len(raw)
+    if record_size == 64:
+        assert station._accept_downloaded_log.call_args.args[0][-1].sample_sequence == 10
 
 
 def test_log_finalizing_info() -> None:
@@ -195,7 +219,7 @@ def test_log_finalizing_info() -> None:
     station.serial_port.write.assert_called_once()
 
 
-def test_log_csv_roundtrip() -> None:
+def test_log_csv_roundtrip(diagnostic: bool = False) -> None:
     """旧日志导入和重新导出都只保留原始采样，并清除假速度标志。"""
     from main import GroundStation
 
@@ -204,6 +228,11 @@ def test_log_csv_roundtrip() -> None:
                      0.0, 0.0, 0.0, 0.0, 0.0, -9.80665,
                      (0, 0, 0, 0), 0.0, 0.0, 5.0, 0)
     mixed = [replace(base, timestamp_ms=index * 5) for index in range(120)]
+    if diagnostic:
+        mixed = [replace(sample, sample_sequence=index, sample_timestamp_ms=index * 5,
+                         raw_sensor=(1, 2, 3, 4, 5, 6, 128), temp_c=26.0,
+                         imu_read_failures=2, control_overruns=3, sample_flags=0)
+                 for index, sample in enumerate(mixed)]
     mixed.append(replace(base, timestamp_ms=800, servos=(1500,) * 4))
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "记录.csv"
@@ -220,6 +249,9 @@ def test_log_csv_roundtrip() -> None:
         with patch("main.filedialog.askopenfilename", return_value=str(path)):
             station._import_csv()
         assert len(station.telemetry) == 120
+        if diagnostic:
+            assert station.telemetry[-1].raw_sensor == mixed[-2].raw_sensor
+            assert station.telemetry[-1].sample_sequence == 119
         assert not any(sample.flags & TELEMETRY_FLAG_SPEED_ESTIMATED
                        for sample in station.telemetry)
         station.trajectory_mode_var.set.assert_called_with("IMU积分（ZUPT）")
@@ -265,6 +297,25 @@ def main() -> None:
     log_record += struct.pack("<H", crc16(log_record))
     decoded_log = decode_imu_log_records(log_record)
     assert len(decoded_log) == 1 and decoded_log[0].timestamp_ms == 1234
+    from protocol import log_diagnostics_from_csv
+    extended = log_record[:30] + struct.pack("<II7hIIH", 10, 1234,
+                                            1, -2, -32768, 4, 5, 32767, 128, 3, 2, 1)
+    extended += struct.pack("<H", crc16(extended))
+    diagnostic = decode_imu_log_records(extended, 64)[0]
+    assert diagnostic.sample_sequence == 10 and diagnostic.temp_c == 26.0
+    assert diagnostic.raw_sensor == (1, -2, -32768, 4, 5, 32767, 128)
+    assert diagnostic.imu_read_failures == 3 and diagnostic.control_overruns == 2
+    assert decode_imu_log_records(extended[:-1] + bytes([extended[-1] ^ 1]), 64) == []
+    row = {key: str(getattr(diagnostic, key)) for key in (
+        "sample_sequence", "sample_timestamp_ms", "raw_sensor", "temp_c",
+        "imu_read_failures", "control_overruns", "sample_flags")}
+    assert replace(decoded_log[0], **log_diagnostics_from_csv(row)) == diagnostic
+    assert log_diagnostics_from_csv({})["sample_sequence"] is None
+    next_sample = replace(diagnostic, timestamp_ms=1249, sample_sequence=13,
+                          imu_read_failures=4, control_overruns=3)
+    warnings = inertial_capture_warnings([diagnostic, next_sample])
+    assert any("缺失 2 拍" in value for value in warnings)
+    assert any("读取失败 1 次" in value for value in warnings)
     assert decoded_log[0].flags & TELEMETRY_FLAG_VELOCITY_DIRECTION
     assert not decoded_log[0].flags & TELEMETRY_FLAG_SPEED_ESTIMATED
     logged = [replace(decoded_log[0], timestamp_ms=index * 5)
@@ -650,9 +701,12 @@ def main() -> None:
     wx, _, _ = estimate_relative_attitude(wrapped, origin=(0.0, 0.0, wrapped[0].yaw))
     assert abs(wx[-1] + 0.02) < 1.0e-6
     test_capture_buttons()
+    test_diagnostics_protocol()
     test_burst_download()
     test_log_finalizing_info()
     test_log_csv_roundtrip()
+    test_log_csv_roundtrip(True)
+    test_burst_download(64)
     print("protocol tests passed")
 
 

@@ -29,14 +29,14 @@ except ImportError:  # 运行时给出清晰提示，便于打包后的诊断
     list_ports = None
 
 from protocol import (Frame, FrameParser, MSG_ACK, MSG_CALIBRATE_GYRO, MSG_DEVICE_INFO,
-                      MSG_KEEPALIVE, MSG_PARAM_READ, MSG_PARAM_WRITE,
+                      MSG_KEEPALIVE, MSG_PARAM_READ, MSG_PARAM_WRITE, MSG_SELF_TEST,
                       MSG_LOG_START, MSG_LOG_STOP, MSG_LOG_INFO, MSG_LOG_READ, MSG_LOG_DATA,
                       Telemetry, TextTelemetryParser, build_param_read, build_param_save, build_param_write,
                       build_update_begin, build_update_data, build_update_end,
-                      build_calibrate_gyro, build_device_info, decode_telemetry,
+                      build_calibrate_gyro, build_device_info, build_self_test, decode_telemetry,
                       build_log_start, build_log_stop, build_log_info, build_log_read,
-                      decode_imu_log_records, parse_log_info,
-                      TELEMETRY_FLAG_SPEED_ESTIMATED,
+                      decode_imu_log_records, parse_log_info, log_diagnostics_from_csv,
+                      TELEMETRY_FLAG_SPEED_ESTIMATED, TELEMETRY_FLAG_LOS_ANGLES,
                       TELEMETRY_FLAG_VELOCITY_DIRECTION,
                       estimate_trajectory, estimate_inertial_trajectory,
                       estimate_continuous_trajectory,
@@ -78,7 +78,7 @@ class GroundStation(tk.Tk):
         self.last_log_status_time = 0.0
         self.board_log_count = 0
         self.last_telemetry_time = 0.0
-        self.capture_var = tk.StringVar(value="未采集；Flash 保存 200 Hz IMU（已换算和滤波，并非芯片原码）")
+        self.capture_var = tk.StringVar(value="未采集；新版记录 200 Hz 芯片原码、滤波值、温度和时序诊断，兼容旧日志")
         self.capture_progress_var = tk.DoubleVar(value=0.0)
         self.capture_percent_var = tk.StringVar(value="0%")
         self.trajectory_scale_var = tk.DoubleVar(value=1.0)
@@ -98,12 +98,14 @@ class GroundStation(tk.Tk):
         self.lora_air_rate_var = tk.StringVar(value=str(DEFAULT_AIR_RATE))
         self.lora_channel_var = tk.StringVar(value=str(DEFAULT_CHANNEL))
         self.lora_status_var = tk.StringVar(value="配置模式要求 M0=M1=1，UART 9600 8N1")
+        self.self_test_status_var = tk.StringVar(value="尚未执行自检")
+        self.self_test_detail_var = tk.StringVar(value="")
         self.value_vars = {name: tk.StringVar(value="-") for name in (
             "phase", "time", "speed", "pqr", "apqr", "attitude", "accel",
             "vision", "servos", "tgo")}
         self._build_ui()
         self._refresh_ports()
-        # 观测界面 40 Hz 轮询；无线预览为 10 Hz，原始 IMU 在主控记录 200 Hz。
+        # 观测界面 40 Hz 轮询；无线预览为 20 Hz，原始 IMU 在主控记录 200 Hz。
         self.after(25, self._poll_frames)
 
     def _build_ui(self) -> None:
@@ -124,17 +126,17 @@ class GroundStation(tk.Tk):
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 8))
         self.monitor_tab = ttk.Frame(self.tabs, padding=12)
-        self.trajectory_tab = ttk.Frame(self.tabs, padding=12)
+        self.diagnostic_tab = ttk.Frame(self.tabs, padding=12)
         self.update_tab = ttk.Frame(self.tabs, padding=12)
         self.param_tab = ttk.Frame(self.tabs, padding=12)
         self.lora_tab = ttk.Frame(self.tabs, padding=12)
         self.tabs.add(self.monitor_tab, text="实时观测")
-        self.tabs.add(self.trajectory_tab, text="轨迹拟合")
+        self.tabs.add(self.diagnostic_tab, text="设备自检与采集")
         self.tabs.add(self.update_tab, text="无线升级")
         self.tabs.add(self.param_tab, text="参数管理")
         self.tabs.add(self.lora_tab, text="LoRa 配置")
         self._build_monitor()
-        self._build_trajectory()
+        self._build_diagnostics()
         self._build_update()
         self._build_params()
         self._build_lora()
@@ -150,6 +152,13 @@ class GroundStation(tk.Tk):
             ttk.Label(self.monitor_tab, text=label, width=20).grid(row=row, column=0, sticky="w", pady=5)
             ttk.Label(self.monitor_tab, textvariable=self.value_vars[key], width=90).grid(
                 row=row, column=1, sticky="w", pady=5)
+
+        ttk.Separator(self.monitor_tab).grid(row=len(fields), column=0, columnspan=2,
+                                             sticky="ew", pady=10)
+        ttk.Label(self.monitor_tab, text="实时链路", width=20).grid(
+            row=len(fields) + 1, column=0, sticky="w", pady=5)
+        ttk.Label(self.monitor_tab, text="数据帧由主控按 20 Hz 发送，原始 IMU 按 200 Hz 写入外挂 Flash",
+                  width=90).grid(row=len(fields) + 1, column=1, sticky="w", pady=5)
 
     def _build_trajectory(self) -> None:
         self.trajectory_text = tk.Text(self.trajectory_tab, height=6, state="disabled")
@@ -208,10 +217,77 @@ class GroundStation(tk.Tk):
         except Exception:
             ttk.Label(self.trajectory_tab, text="未加载绘图库，仍可导出遥测 CSV。").pack()
 
+    def _build_diagnostics(self) -> None:
+        """构建设备自检和原始 IMU 采集界面。"""
+        ttk.Label(self.diagnostic_tab, text="设备自检").pack(anchor="w")
+        ttk.Label(self.diagnostic_tab,
+                  text="自检会读取 IMU、外挂 Flash、舵机脉宽和控制状态，不会启动发射或改变制导参数。",
+                  justify=tk.LEFT).pack(anchor="w", pady=(4, 8))
+        row = ttk.Frame(self.diagnostic_tab)
+        row.pack(anchor="w")
+        ttk.Button(row, text="开始自检", command=self._start_self_test).pack(side=tk.LEFT)
+        ttk.Label(row, textvariable=self.self_test_status_var, width=55).pack(side=tk.LEFT, padx=10)
+        ttk.Label(self.diagnostic_tab, textvariable=self.self_test_detail_var,
+                  justify=tk.LEFT).pack(anchor="w", pady=8)
+
+        ttk.Separator(self.diagnostic_tab).pack(fill=tk.X, pady=10)
+        ttk.Label(self.diagnostic_tab, text="原始 IMU 采集").pack(anchor="w")
+        ttk.Label(self.diagnostic_tab,
+                  text="主控采样 200 Hz，日志保存到外挂 Flash。结束后下载并校验原始记录，可导出 CSV。",
+                  justify=tk.LEFT).pack(anchor="w", pady=(4, 8))
+        controls = ttk.Frame(self.diagnostic_tab)
+        controls.pack(anchor="w")
+        ttk.Button(controls, text="开始采集", command=self._start_trajectory_capture).pack(side=tk.LEFT)
+        ttk.Button(controls, text="结束并下载", command=self._finish_trajectory_capture).pack(side=tk.LEFT, padx=6)
+        ttk.Button(controls, text="恢复并下载已有日志", command=self._download_existing_log).pack(side=tk.LEFT)
+        ttk.Button(controls, text="导出 CSV", command=self._export_csv).pack(side=tk.LEFT, padx=6)
+        ttk.Label(self.diagnostic_tab, textvariable=self.capture_var).pack(anchor="w", pady=(8, 2))
+        progress_row = ttk.Frame(self.diagnostic_tab)
+        progress_row.pack(fill=tk.X)
+        ttk.Progressbar(progress_row, maximum=100.0,
+                        variable=self.capture_progress_var).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Label(progress_row, textvariable=self.capture_percent_var, width=8).pack(side=tk.LEFT, padx=8)
+        self.trajectory_text = tk.Text(self.diagnostic_tab, height=8, state="disabled")
+        self.trajectory_text.pack(fill=tk.BOTH, expand=True, pady=(12, 0))
+        self.plot_canvas = None
+
+    def _start_self_test(self) -> None:
+        """发送自检请求并在界面线程显示结果。"""
+        if self.serial_port is None:
+            self.self_test_status_var.set("请先连接 PC 端 LoRa 串口")
+            return
+        self.self_test_status_var.set("正在等待主控自检结果…")
+        self.self_test_detail_var.set("")
+        try:
+            self.serial_port.write(build_self_test())
+        except Exception as exc:
+            self.self_test_status_var.set(f"发送失败：{exc}")
+            return
+        threading.Thread(target=self._self_test_worker, daemon=True).start()
+
+    def _self_test_worker(self) -> None:
+        try:
+            frame = self._wait_frame(MSG_SELF_TEST, 3.0)
+            if len(frame.payload) != 7:
+                raise RuntimeError("自检应答长度异常")
+            mask = frame.payload[0] | (frame.payload[1] << 8)
+            phase = phase_name(frame.payload[2])
+            bias = "已校准" if frame.payload[3] else "未校准"
+            labels = ((0, "IMU"), (1, "外挂 Flash"), (2, "舵机脉宽"), (3, "控制状态"))
+            details = [f"{name}：{'通过' if mask & (1 << bit) else '失败'}" for bit, name in labels]
+            details.append(f"当前阶段：{phase}")
+            details.append(f"陀螺零偏：{bias}")
+            details.append(f"Flash JEDEC：{frame.payload[4:7].hex(' ').upper()}")
+            passed = all(mask & (1 << bit) for bit, _ in labels)
+            self.after(0, self.self_test_status_var.set, "自检通过" if passed else "自检发现故障")
+            self.after(0, self.self_test_detail_var.set, "\n".join(details))
+        except Exception as exc:
+            self.after(0, self.self_test_status_var.set, f"自检失败：{exc}")
+
     def _build_update(self) -> None:
         ttk.Label(self.update_tab, text="点击开始后，程序会自动请求目标板进入 Bootloader 并显示当前阶段。\n"
                                       "升级失败时 Bootloader 会保留并等待重新传输。\n"
-                                      f"本地 UART：{DEFAULT_DATA_BAUD} 8N1；两端 LoRa 空口速率必须一致。遥测预览 10 Hz，原始 IMU 本地记录 200 Hz，当前默认空口 19.2 kbps。",
+                                      f"本地 UART：{DEFAULT_DATA_BAUD} 8N1；两端 LoRa 空口速率必须一致。遥测预览 20 Hz，原始 IMU 本地记录 200 Hz，当前默认空口 19.2 kbps。",
                   justify=tk.LEFT).pack(anchor="w")
         row = ttk.Frame(self.update_tab)
         row.pack(fill=tk.X, pady=12)
@@ -684,7 +760,9 @@ class GroundStation(tk.Tk):
                 raise RuntimeError(f"主控停止日志失败，状态={status}")
             self.after(0, self._set_capture_progress, 3)
             info = self._wait_log_info(expected_state=2)
-            if info.state != 2 or info.record_size != 32 or info.data_bytes != info.record_count * 32:
+            if (info.state != 2 or info.record_size not in (32, 64)
+                    or info.data_bytes != info.record_count * info.record_size
+                    or not 0 < info.data_bytes <= 8 * 1024 * 1024):
                 raise RuntimeError("主控没有返回可读取的日志")
             self.after(0, self._set_capture_progress, 5)
             raw = bytearray(info.data_bytes)
@@ -729,7 +807,7 @@ class GroundStation(tk.Tk):
                     self.after(0, self.capture_var.set,
                                f"正在下载原始日志：{completed}/{info.data_bytes} 字节")
                 offset = completed
-            samples = decode_imu_log_records(bytes(raw))
+            samples = decode_imu_log_records(bytes(raw), info.record_size)
             if len(samples) != info.record_count or len(samples) < 2:
                 raise RuntimeError(f"日志记录不完整：校验通过 {len(samples)}/{info.record_count} 帧")
             self.after(0, self._set_capture_progress, 98)
@@ -762,27 +840,17 @@ class GroundStation(tk.Tk):
     def _accept_downloaded_log(self, samples: list[Telemetry]) -> None:
         self.capture_state = "fitting"
         self._set_capture_progress(99)
-        self.capture_var.set("日志已完整校验，正在拟合并绘制曲线")
+        self.capture_var.set("日志已完整校验，正在更新实时数据窗口")
         self.update_idletasks()
         self.telemetry = samples.copy()
         self.trajectory_samples = samples.copy()
         self.trajectory_origin = (samples[0].roll, samples[0].pitch, samples[0].yaw)
         self.trajectory_capturing = False
-        self.trajectory_mode_var.set("IMU积分（ZUPT）")
-        try:
-            if self.plot_canvas is None:
-                raise RuntimeError("缺少绘图库，无法生成拟合曲线")
-            self._refresh_trajectory()
-            self.plot_canvas.draw()
-        except Exception as exc:
-            self.capture_state = "idle"
-            self.capture_var.set(f"日志已校验，但拟合失败：{exc}")
-            self.status_var.set(f"拟合失败：{exc}")
-            return
         self.capture_state = "idle"
         self._set_capture_progress(100)
-        self.capture_var.set(f"原始 IMU 日志 {len(samples)} 帧已完整校验并拟合；实时预览帧未用于最终拟合")
-        self.status_var.set(f"原始 IMU 日志下载及 ZUPT 拟合完成：{len(samples)} 帧")
+        self.capture_var.set(f"原始 IMU 日志 {len(samples)} 帧已完整校验并加载")
+        self.status_var.set(f"原始 IMU 日志下载完成：{len(samples)} 帧")
+        self._show_telemetry(samples[-1])
 
     def _set_trajectory_scale(self, scale: float) -> None:
         self.trajectory_scale_var.set(max(0.25, min(8.0, scale)))
@@ -813,7 +881,13 @@ class GroundStation(tk.Tk):
         self.value_vars["apqr"].set(", ".join(f"{math.degrees(v):+.2f}" for v in (sample.p_accel, sample.q_accel, sample.r_accel)) + " °/s²")
         self.value_vars["attitude"].set(", ".join(f"{math.degrees(v):+.2f}" for v in (sample.roll, sample.pitch, sample.yaw)) + " °")
         self.value_vars["accel"].set(f"{sample.ax:+.2f}, {sample.ay:+.2f}, {sample.az:+.2f} m/s²")
-        self.value_vars["vision"].set(f"CX={sample.cx}, CY={sample.cy}, flags=0x{sample.flags:02X}")
+        if sample.flags & TELEMETRY_FLAG_LOS_ANGLES and sample.los_yaw is not None:
+            self.value_vars["vision"].set(
+                f"视觉偏角：偏航 {math.degrees(sample.los_yaw):+.2f}°，"
+                f"俯仰 {math.degrees(sample.los_pitch or 0.0):+.2f}°，"
+                f"flags=0x{sample.flags:02X}")
+        else:
+            self.value_vars["vision"].set("暂无有效视觉偏角；等待视觉帧")
         self.value_vars["servos"].set(" / ".join(str(v) for v in sample.servos) + " us")
         self.value_vars["tgo"].set(f"{sample.tgo:.2f} s")
 
@@ -876,7 +950,8 @@ class GroundStation(tk.Tk):
                         float(row["roll"]), float(row["pitch"]), float(row["yaw"]),
                         float(row["ax"]), float(row["ay"]), float(row["az"]),
                         tuple(ast.literal_eval(row["servos"])), float(row["tgo"]),
-                        float(row["flight_time"]), float(row["speed"]), int(row["timestamp_ms"])))
+                        float(row["flight_time"]), float(row["speed"]), int(row["timestamp_ms"]),
+                        **log_diagnostics_from_csv(row)))
         except (KeyError, TypeError, ValueError, SyntaxError) as exc:
             messagebox.showerror("CSV 格式错误", f"无法读取遥测字段：{exc}")
             return

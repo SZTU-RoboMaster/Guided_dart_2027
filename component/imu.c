@@ -17,7 +17,7 @@ raw[14]  ──→  raw_ax    int16_t   加计 X 原始 (LSB)
              raw_t     int16_t   温度原始
 
 常量: GYRO_SCALE  = π/180/16.384    (LSB → rad/s，±2000 dps)
-      ACCEL_SCALE = 9.81/4096.0     (LSB → m/s²，±8 g)
+      ACCEL_SCALE = 9.81/2048.0     (LSB → m/s²，±16 g)
       gyro_bias_x/y/z               (校准零偏, 初值 0)
 
 ══════════════════════════════════════════════════════════════════
@@ -133,6 +133,9 @@ delta[3] → 1500+δ×500 → TIM4_CH2 → PB7 → 舵机4 (右后翼)
 #include <string.h>
 #include <math.h>
 
+/* SPI 单次收发超时 (ms): 超时后立即放弃本次传输并拉高片选 */
+#define IMU_SPI_TIMEOUT_MS 3U
+
 /* ═══════════════════════════════════════════════════════════════
  *  ICM-45686 寄存器（寄存器组 0）
  * ═══════════════════════════════════════════════════════════════ */
@@ -167,10 +170,10 @@ delta[3] → 1500+δ×500 → TIM4_CH2 → PB7 → 舵机4 (右后翼)
 #define IMU_GYRO_FS_DPS               2000.0f
 #define GYRO_SCALE   ((float)(3.14159265359 / 180.0 / 16.384))
 
-/* ICM-45686 ACCEL_CONFIG0[6:4]=010：±8 g。 */
-#define IMU_ACCEL_CONFIG0_FS_8G       0x20U
-#define IMU_ACCEL_FS_G                8.0f
-#define ACCEL_SCALE  ((float)(9.81 / 4096.0))
+/* ICM-45686 ACCEL_CONFIG0[6:4]=001：±16 g → LSB/g = 2048 */
+#define IMU_ACCEL_CONFIG0_FS_16G      0x10U
+#define IMU_ACCEL_FS_G                16.0f
+#define ACCEL_SCALE  ((float)(9.81 / 2048.0))
 
 /* 软件低通滤波系数 */
 #define IMU_LPF_ALPHA_GYRO   0.33f
@@ -207,7 +210,6 @@ static float accel_lpf[3] = {0.0f, 0.0f, 0.0f};
 static uint8_t spi_rw_byte(uint8_t tx)
 {
     uint8_t rx = 0;
-    /* 单字节 SPI 传输只需微秒级；10 ms 足以覆盖异常重试，避免传感器掉线拖死启动。 */
     if (HAL_SPI_TransmitReceive(&hspi1, &tx, &rx, 1, 10U) != HAL_OK) {
         spi_transfer_ok = false;
     }
@@ -276,14 +278,11 @@ static int16_t icm_parse_s16(uint8_t b0, uint8_t b1)
     return (int16_t)(((int16_t)b1 << 8) | b0);
 }
 
-static void icm_read_regs(uint8_t reg, uint8_t *buf, uint32_t len)
+static bool icm_read_regs(uint8_t reg, uint8_t *buf, uint32_t len)
 {
-    /* 采样帧采用一次连续 DMA 事务：首字节发送读命令，后续发送零字节
-       产生时钟并接收数据。这样保留原有同步调用语义，不给姿态算法增加
-       排队延迟，同时将 14 字节搬运从 CPU 轮询改为 DMA。 */
-    if (len == 0U || len > 14U) {
+    if (buf == NULL || len == 0U || len > 14U) {
         spi_transfer_ok = false;
-        return;
+        return false;
     }
     uint8_t tx[15] = {0};
     uint8_t rx[15] = {0};
@@ -293,9 +292,10 @@ static void icm_read_regs(uint8_t reg, uint8_t *buf, uint32_t len)
     ICM_CS_HIGH();
     if (!ok) {
         spi_transfer_ok = false;
-        return;
+        return false;
     }
     memcpy(buf, &rx[1], len);
+    return true;
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -356,8 +356,8 @@ void imu_init(void)
     /* ── 7. 陀螺: ±2000dps, ODR 1600Hz ── */
     icm_write_reg(ICM_REG_GYRO_CONFIG0, IMU_GYRO_CONFIG0_FS_2000_DPS | 0x05U);
 
-    /* ── 8. 加速度: ±8g, ODR 1600Hz ── */
-    icm_write_reg(ICM_REG_ACCEL_CONFIG0, IMU_ACCEL_CONFIG0_FS_8G | 0x05U);
+    /* ── 8. 加速度: ±16g, ODR 1600Hz ── */
+    icm_write_reg(ICM_REG_ACCEL_CONFIG0, IMU_ACCEL_CONFIG0_FS_16G | 0x05U);
 
     /* ── 9. LPF: ODR/4 ── */
     uint8_t reg = icm_read_reg16(ICM_REG_IPREG_SYS2_REG_131);
@@ -389,16 +389,29 @@ bool imu_is_available(void)
 
 bool imu_read(imu_data_t *out)
 {
-    if (!imu_available || (int32_t)(HAL_GetTick() - next_read_retry_ms) < 0) return false;
+    if (out == NULL || !imu_available || (int32_t)(HAL_GetTick() - next_read_retry_ms) < 0) return false;
     uint8_t raw[14];
+    out->sample_timestamp_ms = HAL_GetTick();
     spi_transfer_ok = true;
-    icm_read_regs(ICM_REG_ACCEL_DATA_X1, raw, 14);
-    if (!spi_transfer_ok) {
+    if (!icm_read_regs(ICM_REG_ACCEL_DATA_X1, raw, 14U) || !spi_transfer_ok) {
         /* 一次 DMA 超时不等于传感器永久掉线；短暂退避后继续尝试恢复。 */
         next_read_retry_ms = HAL_GetTick() + 50U;
+        out->data_ready = false;
         return false;
     }
     next_read_retry_ms = 0U;
+
+    /* 检查 14 字节是否全 0x00 或全 0xFF (SPI MISO 悬空/异常) */
+    bool all_zero = true;
+    bool all_ff = true;
+    for (uint32_t i = 0U; i < 14U; ++i) {
+        if (raw[i] != 0x00U) all_zero = false;
+        if (raw[i] != 0xFFU) all_ff = false;
+    }
+    if (all_zero || all_ff) {
+        out->data_ready = false;
+        return false;
+    }
 
     /* ── 解析 16 位原始值 ── */
     int16_t raw_ax = icm_parse_s16(raw[0], raw[1]);
@@ -408,6 +421,8 @@ bool imu_read(imu_data_t *out)
     int16_t raw_gy = icm_parse_s16(raw[8], raw[9]);
     int16_t raw_gz = icm_parse_s16(raw[10], raw[11]);
     int16_t raw_t  = icm_parse_s16(raw[12], raw[13]);
+    const int16_t raw_sensor[7] = {raw_ax, raw_ay, raw_az, raw_gx, raw_gy, raw_gz, raw_t};
+    memcpy(out->raw_sensor, raw_sensor, sizeof(raw_sensor));
 
     /* ── 转换为物理量 ── */
     float ax = (float)raw_ax * ACCEL_SCALE;
@@ -464,7 +479,7 @@ bool imu_read(imu_data_t *out)
 #define CALIB_MAX_RETRIES 10
 #define CALIB_TIMEOUT_MS  5000U
 
-void imu_calibrate_gyro_bias(void)
+bool imu_calibrate_gyro_bias(void)
 {
     const uint32_t calibration_start = HAL_GetTick();
     /* ── 1. 等待传感器内部稳定 ── */
@@ -481,14 +496,17 @@ void imu_calibrate_gyro_bias(void)
         double sum_x = 0.0, sum_y = 0.0, sum_z = 0.0;
 
         /* ── 2. 采集 2000 个样本 (间隔 1ms, 约 2 秒) ── */
+        bool sample_ok = true;
         for (int i = 0; i < CALIB_SAMPLES; i++) {
             if (HAL_GetTick() - calibration_start >= CALIB_TIMEOUT_MS) {
-                return;
+                return false;
             }
             uint8_t raw[14];
-            icm_read_regs(ICM_REG_ACCEL_DATA_X1, raw, 14);
-            if (!spi_transfer_ok) {
-                return;
+            spi_transfer_ok = true;
+            if (!icm_read_regs(ICM_REG_ACCEL_DATA_X1, raw, 14U) || !spi_transfer_ok) {
+                /* SPI 读取失败 → 放弃本轮采样, 交给重试逻辑 */
+                sample_ok = false;
+                break;
             }
 
             int16_t raw_gx = icm_parse_s16(raw[6], raw[7]);
@@ -520,15 +538,18 @@ void imu_calibrate_gyro_bias(void)
         float p2p_y = (gy_max - gy_min) * (180.0f / 3.14159265359f);
         float p2p_z = (gz_max - gz_min) * (180.0f / 3.14159265359f);
 
-        /* ── 4. 判定静止: 三轴峰峰值均 < 5.0 dps ── */
-        if (p2p_x < CALIB_NOISE_DPS && p2p_y < CALIB_NOISE_DPS && p2p_z < CALIB_NOISE_DPS) {
+        /* ── 4. 判定静止: 采样完整且三轴峰峰值均 < 5.0 dps ── */
+        if (sample_ok
+            && p2p_x < CALIB_NOISE_DPS
+            && p2p_y < CALIB_NOISE_DPS
+            && p2p_z < CALIB_NOISE_DPS) {
             gyro_bias_x = (float)(sum_x / CALIB_SAMPLES);
             gyro_bias_y = (float)(sum_y / CALIB_SAMPLES);
             gyro_bias_z = (float)(sum_z / CALIB_SAMPLES);
             gyro_bias_valid = true;
             done = true;
         } else {
-            /* ── 5. 噪声过大 → 等待 200ms 后重试 ── */
+            /* ── 5. 噪声过大或采样失败 → 等待 200ms 后重试 ── */
             retry++;
             HAL_Delay(CALIB_RETRY_MS);
         }
@@ -541,6 +562,7 @@ void imu_calibrate_gyro_bias(void)
         gyro_bias_z = 0.0f;
         gyro_bias_valid = false;
     }
+  return done;
 }
 
 void imu_get_gyro_bias(float *bx, float *by, float *bz)

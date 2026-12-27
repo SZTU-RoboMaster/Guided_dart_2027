@@ -354,7 +354,7 @@ S3~S7 全绿之后，回到 [`02_TEST_PROCEDURE.md`](02_TEST_PROCEDURE.md)
 | 交界点 | 行为 | 注意 |
 | --- | --- | --- |
 | LAUNCH → STABILIZE | `rate_control_reset()` 清 LPF 与 `have_previous`；`guidance_reset_target()`；弹道估计重置 | 首次发射才锁存 `roll_ref`（`data.ref_valid`） |
-| STABILIZE / ACQUIRE 期间的 `t_go` | 恒为 `1.5f`（`dart_control.c:347` 的兜底值） | 落在 `ca_get_T_go_weights` 的 `>0.5` 档（w_roll 0.3）。**因 B 正交，权重只通过正则项 `λ/w` 起作用，近似无效** |
+| STABILIZE / ACQUIRE 期间的 `t_go` | 无历史制导结果时兜底为 `1.5f` | 这两个阶段不应用 `t_go` 反比增益；分配器始终使用固定 `DART_CA_*_WEIGHT` |
 | GUIDE | 同样的内环，指令来自制导律 | 滚转指令律**换了**：自稳用 `−1.2·roll`，制导用 `DART_GUIDANCE_ROLL_KP`(1.4) |
 | FAILSAFE / IMU 降级 | `guidance_failsafe()`：`p_cmd = clamp(−0.8·roll, ±1.0)` | **滚转增益在这里是 0.8，比自稳的 1.2 小**；滚转权限在失效时是下降的 |
 
