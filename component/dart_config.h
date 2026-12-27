@@ -182,7 +182,7 @@
 #define DART_GUIDANCE_TGO_PITCH_GAIN_MAX       6.0f
 /* 偏航轴：仅影响 r_cmd 的调度倍率。 */
 #define DART_GUIDANCE_TGO_YAW_REFERENCE_S      1.1f
-#define DART_GUIDANCE_TGO_YAW_GAIN_MAX         12.0f
+#define DART_GUIDANCE_TGO_YAW_GAIN_MAX         8.0f
 
 //滚转通道稳定控制
 #define DART_GUIDANCE_ROLL_KP           1.4f
@@ -191,7 +191,7 @@
 /* 角速度内环：微分项取自实测角速度，而非指令误差。 */
 #define DART_RATE_KP_P                  0.20f         //滚转roll
 #define DART_RATE_KP_Q                  0.20f         //俯仰pitch
-#define DART_RATE_KP_R                  0.30f         //偏航yaw
+#define DART_RATE_KP_R                  0.25f         //偏航yaw
 #define DART_RATE_KD_P                  0.010f
 #define DART_RATE_KD_Q                  0.010f
 #define DART_RATE_KD_R                  0.012f
@@ -265,10 +265,10 @@
 #define DART_BODY_R_FROM_GZ             (-1.0f)
 
 /* 舵机标定参数。控制分配完成后再应用方向系数。 */
-#define DART_SERVO_1_CENTER_US          1500U
-#define DART_SERVO_2_CENTER_US          1505U
-#define DART_SERVO_3_CENTER_US          1500U
-#define DART_SERVO_4_CENTER_US          1500U
+#define DART_SERVO_1_CENTER_US          1500U//舵机4
+#define DART_SERVO_2_CENTER_US          1505U//舵机3
+#define DART_SERVO_3_CENTER_US          1500U//舵机2
+#define DART_SERVO_4_CENTER_US          1500U//舵机1
 #define DART_SERVO_1_DIRECTION          (-1.0f)
 #define DART_SERVO_2_DIRECTION          (-1.0f)
 #define DART_SERVO_3_DIRECTION          (-1.0f)

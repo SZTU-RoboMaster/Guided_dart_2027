@@ -68,8 +68,8 @@ FPS_TARGET = 70
 UART_PORT = 3
 UART_BAUD = 921600
 
-EXPOSURE_US = 3000
-GAIN_DB = 20
+EXPOSURE_US = 2600
+GAIN_DB = 18
 
 # LAB thresholds for green LED in RGB565 mode.
 # Tune these in OpenMV IDE Threshold Editor under the real field lighting.
@@ -180,7 +180,7 @@ DEBUG_EVERY_N = 30
 # "always"；"auto" 会等到 conf >= CONF_STRONG 才开始录制，可能错过首次捕获。
 # MJPEG 编码会占用处理时间并降低帧率。修改录像设置后，应通过 OSD 的 FPS 或
 # 开启 DEBUG_PRINT 后的串口输出确认实际帧率；过低时降低 RECORD_FPS 或关闭录像。
-RECORD_MODE = "auto"
+RECORD_MODE = "off"
 RECORD_FPS = 15
 RECORD_QUALITY = 50
 RECORD_SEGMENT_SECONDS = 60
