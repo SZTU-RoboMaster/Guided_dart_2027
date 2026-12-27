@@ -66,6 +66,8 @@ set(COMPONENT_SOURCES
         component/imu.h
         component/guidance.h
         component/guidance.c
+        component/rl_guidance_policy.h
+        component/rl_guidance_policy.c
         component/ballistic_estimator.h
         component/ballistic_estimator.c
         component/flight_state.h

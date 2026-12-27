@@ -9,6 +9,7 @@
 #include "flight_state.h"
 #include "imu_calibration.h"
 #include "guidance.h"
+#include "rl_guidance_policy.h"
 #include "vision_link.h"
 #include "imu_log.h"
 #include "main.h"
@@ -320,6 +321,7 @@ void dart_control_process(void)
 
     map_sensor_to_body(&imu, &data.p, &data.q, &data.r,
                        &data.ax, &data.ay, &data.az);
+    guidance_record_gyro(&guidance, data.p, data.q, data.r);
     data.accel_mag = sqrtf(data.ax * data.ax + data.ay * data.ay
                          + data.az * data.az);
 
@@ -510,9 +512,39 @@ void dart_control_process(void)
 
   /* 每周期从制导基础指令计算，避免在相邻视觉帧之间重复累乘增益。
    * 自稳、捕获和失效保护阶段保持各自原有的指令与阻尼行为。 */
+  static float rl_prev_p_cmd = 0.0f;
+  static float rl_prev_q_cmd = 0.0f;
+  static float rl_prev_r_cmd = 0.0f;
   if (flight_state.phase == PHASE_GUIDE || flight_state.phase == PHASE_COAST) {
     guidance_apply_tgo_gain(tgo_s, &q_cmd, &r_cmd);
+#if DART_RL_RESIDUAL_ENABLE
+    rl_guidance_obs_t rl_obs;
+    rl_obs.flight_roll_rad  = data.flight_roll;
+    rl_obs.flight_pitch_rad = data.flight_pitch;
+    rl_obs.p_rad_s          = data.p;
+    rl_obs.q_rad_s          = data.q;
+    rl_obs.r_rad_s          = data.r;
+    rl_obs.los_yaw_rad      = last_guidance.los_yaw;
+    rl_obs.los_pitch_rad    = last_guidance.los_pitch;
+    rl_obs.los_yaw_rate     = last_guidance.los_yaw_rate;
+    rl_obs.los_pitch_rate   = last_guidance.los_pitch_rate;
+    rl_obs.vision_locked    = guidance.target_initialized;
+    rl_obs.vision_age_ms    = target_age_ms;
+    rl_obs.tgo_s            = tgo_s;
+    rl_obs.v_est_mps        = data.V_est;
+    rl_obs.prev_p_cmd       = rl_prev_p_cmd;
+    rl_obs.prev_q_cmd       = rl_prev_q_cmd;
+    rl_obs.prev_r_cmd       = rl_prev_r_cmd;
+    float rl_dp = 0.0f, rl_dq = 0.0f, rl_dr = 0.0f;
+    rl_guidance_infer(&rl_obs, (uint8_t)flight_state.phase, &rl_dp, &rl_dq, &rl_dr);
+    p_cmd = clampf(p_cmd + DART_RL_RESIDUAL_SCALE * rl_dp, -DART_GUIDANCE_ROLL_RATE_LIMIT, DART_GUIDANCE_ROLL_RATE_LIMIT);
+    q_cmd = clampf(q_cmd + DART_RL_RESIDUAL_SCALE * rl_dq, -DART_GUIDANCE_RATE_LIMIT, DART_GUIDANCE_RATE_LIMIT);
+    r_cmd = clampf(r_cmd + DART_RL_RESIDUAL_SCALE * rl_dr, -DART_GUIDANCE_RATE_LIMIT, DART_GUIDANCE_RATE_LIMIT);
+#endif
   }
+  rl_prev_p_cmd = p_cmd;
+  rl_prev_q_cmd = q_cmd;
+  rl_prev_r_cmd = r_cmd;
 
   data.tgo_s = tgo_s;
   data.q_cmd = q_cmd;

@@ -29,7 +29,7 @@ int lora_runtime_config_set(uint8_t id, float value)
         config.camera_pitch_offset_rad = value;
         return 0;
     case 3U:
-        if (value < 1.0f || value > 6.0f) return -1;
+        if (value < 1.0f || value > 25.0f) return -1;
         config.guidance_nav_ratio = value;
         return 0;
     case 4U:
@@ -37,7 +37,7 @@ int lora_runtime_config_set(uint8_t id, float value)
         config.guidance_pitch_bias_rate = value;
         return 0;
     case 5U:
-        if (value < 0.5f || value > 8.0f) return -1;
+        if (value < 0.5f || value > 10.0f) return -1;
         config.guidance_rate_limit = value;
         return 0;
     default:

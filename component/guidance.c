@@ -141,7 +141,47 @@ void guidance_init(guidance_t *g)
     ab_filter_set_gamma(&g->yaw_filter, DART_GUIDANCE_FILTER_GAMMA);
     ab_filter_set_gamma(&g->pitch_filter, DART_GUIDANCE_FILTER_GAMMA);
     g->last_tgo_s = 1.5f;
+    g->last_speed_mps = DART_V_LAUNCH_MPS;
     g->initialized = true;
+}
+
+void guidance_record_gyro(guidance_t *g, float p_rad_s, float q_rad_s, float r_rad_s)
+{
+    if (g == NULL) return;
+    const uint8_t idx = g->gyro_ring_head;
+    g->gyro_ring_p[idx] = p_rad_s;
+    g->gyro_ring_q[idx] = q_rad_s;
+    g->gyro_ring_r[idx] = r_rad_s;
+    g->gyro_ring_head = (uint8_t)((idx + 1U) % 20U);
+    if (g->gyro_ring_count < 20U) {
+        g->gyro_ring_count++;
+    }
+}
+
+static void guidance_get_synced_gyro(const guidance_t *g,
+                                     float delay_s,
+                                     float p_now, float q_now, float r_now,
+                                     float *p_out, float *q_out, float *r_out)
+{
+#if DART_GUIDANCE_GYRO_SYNC_ENABLE
+    if (g != NULL && g->gyro_ring_count > 0U) {
+        int32_t lag = (int32_t)(delay_s / DART_CONTROL_DT + 0.5f);
+        if (lag < 0) lag = 0;
+        if (lag >= (int32_t)g->gyro_ring_count) lag = (int32_t)g->gyro_ring_count - 1;
+        const uint8_t latest = (uint8_t)((g->gyro_ring_head + 19U) % 20U);
+        const uint8_t idx = (uint8_t)((latest + 20U - (uint8_t)lag) % 20U);
+        *p_out = g->gyro_ring_p[idx];
+        *q_out = g->gyro_ring_q[idx];
+        *r_out = g->gyro_ring_r[idx];
+        return;
+    }
+#else
+    (void)g;
+    (void)delay_s;
+#endif
+    *p_out = p_now;
+    *q_out = q_now;
+    *r_out = r_now;
 }
 
 void guidance_reset_target(guidance_t *g)
@@ -228,9 +268,14 @@ bool guidance_update(guidance_t *g,
     const float rate_alpha = 1.0f
                            - expf(-dt / DART_GUIDANCE_FILTER_RATE_TAU_S);
 
+    float p_sync, q_sync, r_sync;
+    guidance_get_synced_gyro(g, observation_age + DART_GUIDANCE_GYRO_SYNC_DELAY_S,
+                             p_rad_s, q_rad_s, r_rad_s,
+                             &p_sync, &q_sync, &r_sync);
+
     float yaw_rotation_rate, pitch_rotation_rate;
     los_rotation_rates(yaw_meas, pitch_meas, roll_at_capture,
-                       roll_rate_rad_s, p_rad_s, q_rad_s, r_rad_s,
+                       p_sync, p_sync, q_sync, r_sync,
                        &yaw_rotation_rate, &pitch_rotation_rate);
     const float yaw_inertial_rate_meas = yaw_relative_rate_meas
                                        + yaw_rotation_rate;
@@ -293,16 +338,18 @@ bool guidance_update(guidance_t *g,
     const float pitch_lam   = g->pitch_filter.est;
     const float pitch_lam_d = g->pitch_los_rate;
 
-    /* 弱追踪项用于拉回视场；是否随 t_go 衰减由捕获项开关决定。 */
+    /* 弱追踪项用于拉回视场；俯仰按比例缩减防止抛物线初段压头钻地。 */
+    g->last_speed_mps = fmaxf(speed_m_s, 5.0f);
+    const float g_los_bias = DART_GUIDANCE_GRAVITY_COMP_GAIN * 9.80665f / g->last_speed_mps;
     const float cap_w = capture_weight(tgo);
     const float yaw_capture = DART_GUIDANCE_K_CAPTURE * cap_w
                             * (yaw_lam + g->yaw_filter.rate * total_delay);
-    const float pitch_capture = DART_GUIDANCE_K_CAPTURE * cap_w
+    const float pitch_capture = DART_GUIDANCE_K_CAPTURE * DART_GUIDANCE_K_CAPTURE_PITCH_SCALE * cap_w
                               * (pitch_lam + g->pitch_filter.rate * total_delay);
 
-    /* 比例导引主导项: r_cmd ≈ N·λ̇ (镖接近慢速目标时 V_c≈V) */
+    /* 比例导引主导项: 俯仰扣除重力抛物线自然视线角速度 g_los_bias */
     const float yaw_pn = runtime->guidance_nav_ratio * yaw_lam_d;
-    const float pitch_pn = runtime->guidance_nav_ratio * pitch_lam_d;
+    const float pitch_pn = runtime->guidance_nav_ratio * (pitch_lam_d - g_los_bias);
 
     /* 速度方向反馈只补偿速度相对机体的偏角。
      * 目标相对速度方向的误差为 LOS - track，其中 LOS 部分已经由
@@ -539,12 +586,13 @@ void guidance_predict_hold(guidance_t *g,
     const float tgo = clamp_tgo(g->last_tgo_s - age_s);
     const float cap_w = capture_weight(tgo);
     const float total_delay = DART_SERVO_DELAY_S;
+    const float g_los_bias = DART_GUIDANCE_GRAVITY_COMP_GAIN * 9.80665f / fmaxf(g->last_speed_mps, 5.0f);
     const float yaw_capture = DART_GUIDANCE_K_CAPTURE * cap_w
         * (g->predict_yaw_los + yaw_relative_rate * total_delay);
-    const float pitch_capture = DART_GUIDANCE_K_CAPTURE * cap_w
+    const float pitch_capture = DART_GUIDANCE_K_CAPTURE * DART_GUIDANCE_K_CAPTURE_PITCH_SCALE * cap_w
         * (g->predict_pitch_los + pitch_relative_rate * total_delay);
     const float yaw_pn = DART_GUIDANCE_NAV_RATIO * g->predict_yaw_rate;
-    const float pitch_pn = DART_GUIDANCE_NAV_RATIO * g->predict_pitch_rate;
+    const float pitch_pn = DART_GUIDANCE_NAV_RATIO * (g->predict_pitch_rate - g_los_bias);
 
     float yaw_feed;
     float pitch_feed;

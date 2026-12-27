@@ -9,8 +9,8 @@
  * 改动靶距时必须同步重标：NEAR_TGO_S/FAR_TGO_S、两轴的 TGO 参考时间和增益上限、
  * PITCH_BIAS_RATE (其灵敏度含 t_go²)，以及 V_LAUNCH/V_TAU。
  * 详见 docs/testing/04_MISSION_PROFILE.md。 */
-#define DART_TARGET_RANGE_M             25.0f   /* 发射点到目标的距离 */
-#define DART_TARGET_LATERAL_RANGE_M     0.56f   /* 目标横向移动范围 (任务给定) */
+#define DART_TARGET_RANGE_M             24.09f  /* RM场地蓝图: 发射口(1.726,4.230)至基地(25.593,7.500) */
+#define DART_TARGET_LATERAL_RANGE_M     0.56f   /* 目标横向移动范围 (±280 mm) */
 #define DART_MISSION_FLIGHT_TIME_S      1.90f    /* 标称滞空时间 */
 
 #define DART_CONTROL_HZ                 200.0f
@@ -42,6 +42,14 @@
 /* 0=保持最后一条角速度指令并按原 coast 时长衰减。
  * 1=丢帧期间预测相对视线并重算指令；预测超时或误差超限后转为横向阻尼。 */
 
+#define DART_GUIDANCE_GYRO_SYNC_ENABLE          1
+/* 1=使用200Hz陀螺环形缓冲对OpenMV融合像素速度做时间对齐，消除高角速度假LOS速率。 */
+#define DART_GUIDANCE_GYRO_SYNC_DELAY_S         0.020f
+
+#define DART_RL_RESIDUAL_ENABLE                 1
+/* 1=在GUIDE/COAST闭环阶段叠加基地24.09m专攻PPO残差策略(rl_guidance_policy.c)；0=纯经典制导。 */
+#define DART_RL_RESIDUAL_SCALE                  1.0f /* 首飞保守验证可先设 0.5f */
+
 #define DART_GUIDANCE_PREDICT_HOLD_MAX_MS       350U           /* 每帧预测最长时间 (ms)，与误差上限匹配 */
 #define DART_GUIDANCE_PREDICT_MAX_STEP_MS        10U           /* 两次预测更新之间允许的最大间隔 (ms) */
 
@@ -69,7 +77,8 @@
 #define DART_VISION_FRESH_MS            45U
 #define DART_VISION_COAST_MS            120U
 #define DART_VISION_FAILSAFE_MS         500U
-#define DART_VISION_LOCK_FRAMES         5U
+/* OpenMV脚本已内置5帧窗3帧命中时间域融合，STM32端设1帧即可立即切入制导，省出约80ms延迟。 */
+#define DART_VISION_LOCK_FRAMES         1U
 /* 视觉帧率估计参数：使用视觉帧时间戳计算，并进行一阶低通。 */
 #define DART_VISION_FPS_LPF_ALPHA       0.20f
 #define DART_VISION_FPS_TIMEOUT_MS      1000U
@@ -94,14 +103,12 @@
  * 固定偏置只能适配特定飞行条件；更改靶距或反比增益后须重新验证。 */
 #define DART_GUIDANCE_PITCH_BIAS_RATE   0.0f
 
-/* ── 增广比例导引 (APN) ──
- * 角速度指令 = 弱追踪项 + N·λ̇ (比例导引) + K_ff·λ̈ (目标机动前馈)
- *              + 速度方向反馈项
- * 主导项 N·λ̇ 用于建立碰撞航线; λ̈ 前馈提前响应目标加减速;
- * 弱追踪项远距用于把目标拉回视场, 是否随 T_go 衰减由下方开关控制。 */
-#define DART_GUIDANCE_NAV_RATIO        3.5f    /* 导航比 N, 经典 3~5 */
-#define DART_GUIDANCE_K_ACCEL_FEED     0.50f    /* 目标机动前馈增益 (λ̈ 项) */
-#define DART_GUIDANCE_K_CAPTURE        1.0f    /* 弱追踪项系数 (远距保视场) */
+/* ── 增广比例导引 (APN) + 竖直重力抛物线补偿（V4.0 基地 24.09m 专攻自动寻优值） ── */
+#define DART_GUIDANCE_NAV_RATIO              14.62f  /* 补偿 V4.0 气动滞后 T_alpha 的高前馈导航比 */
+#define DART_GUIDANCE_K_ACCEL_FEED           0.23f   /* 目标机动前馈增益 (λ̈ 项) */
+#define DART_GUIDANCE_K_CAPTURE              3.77f   /* 偏航弱追踪项系数 */
+#define DART_GUIDANCE_K_CAPTURE_PITCH_SCALE  0.41f   /* 俯仰弱追踪缩减比例，防止抛物线初段过早压头钻地 */
+#define DART_GUIDANCE_GRAVITY_COMP_GAIN      0.360f  /* 扣除重力自然下坠视线速率 k_grav·g/V */
 
 /* 速度方向反馈：track_yaw/track_pitch 是速度方向相对机体 +X 轴的偏角。
  * 现有 LOS 项已经负责把目标拉向视线方向，因此这里仅补上缺失的 -track 项，
@@ -146,7 +153,7 @@
  * 用时间常数而不是固定每帧系数: 系数按 α = 1 - exp(-dt/τ) 逐帧换算,
  * 保证帧率在 15~60 fps 之间波动时滤波带宽不变。原 RATE_MIX = 0.30 是
  * "每帧"系数, 帧率一变时间常数就跟着漂; 本值即 30 fps 下的等效 τ。 */
-#define DART_GUIDANCE_FILTER_RATE_TAU_S 0.093f
+#define DART_GUIDANCE_FILTER_RATE_TAU_S 0.030f
 
 /* λ̈ 差分低通时间常数 (s)。λ̈ 对独立低通后的惯性视线速率差分。
  * 原 DD_MIX = 0.15 在 30 fps 下的等效 τ。 */
@@ -165,24 +172,16 @@
 #define DART_GUIDANCE_FAR_TGO_S        0.90f
 
 //期望角速度限幅
-#define DART_GUIDANCE_RATE_LIMIT       4.0f
+#define DART_GUIDANCE_RATE_LIMIT       7.0f
 
-/* 视觉制导与短时保持阶段的连续反比增益，两轴分别整定。
- * g_pitch = min(TGO_PITCH_REFERENCE_S / max(t_go, TGO_MIN_S), TGO_PITCH_GAIN_MAX)。
- * g_yaw   = min(TGO_YAW_REFERENCE_S   / max(t_go, TGO_MIN_S), TGO_YAW_GAIN_MAX)。
- * q_cmd 乘 g_pitch，r_cmd 乘 g_yaw；进入内环前仍受 RATE_LIMIT 限幅。
- * 增大某轴参考时间会提高该轴未限幅时的倍率；增益上限限制该轴最大倍率。
- * 两轴初值均沿用原值：t_go=1.0 s 时为 1 倍；0.5 s 时为 2 倍；末端最多 3 倍。
- * 初值需实测整定。滚转、自稳/捕获和失效保护指令不使用此增益。
- * 公共时间下限防止除零；非有限或负 t_go 时两轴均使用 1 倍。
- * 参数必须为正数；各轴实际最大倍率为 min(该轴参考时间/TGO_MIN_S, 该轴增益上限)。 */
+/* 视觉制导与短时保持阶段的连续反比增益，两轴分别整定。 */
 #define DART_GUIDANCE_TGO_MIN_S                0.05f
 /* 俯仰轴：仅影响 q_cmd 的调度倍率。 */
-#define DART_GUIDANCE_TGO_PITCH_REFERENCE_S    1.2f
-#define DART_GUIDANCE_TGO_PITCH_GAIN_MAX       6.0f
+#define DART_GUIDANCE_TGO_PITCH_REFERENCE_S    0.60f
+#define DART_GUIDANCE_TGO_PITCH_GAIN_MAX       4.0f
 /* 偏航轴：仅影响 r_cmd 的调度倍率。 */
-#define DART_GUIDANCE_TGO_YAW_REFERENCE_S      1.1f
-#define DART_GUIDANCE_TGO_YAW_GAIN_MAX         12.0f
+#define DART_GUIDANCE_TGO_YAW_REFERENCE_S      0.60f
+#define DART_GUIDANCE_TGO_YAW_GAIN_MAX         4.0f
 
 //滚转通道稳定控制
 #define DART_GUIDANCE_ROLL_KP           1.4f
@@ -190,25 +189,22 @@
 
 /* 角速度内环：微分项取自实测角速度，而非指令误差。 */
 #define DART_RATE_KP_P                  0.20f         //滚转roll
-#define DART_RATE_KP_Q                  0.20f         //俯仰pitch
-#define DART_RATE_KP_R                  0.30f         //偏航yaw
+#define DART_RATE_KP_Q                  1.80f         //俯仰pitch（基地寻优）
+#define DART_RATE_KP_R                  1.80f         //偏航yaw（基地寻优）
 #define DART_RATE_KD_P                  0.010f
-#define DART_RATE_KD_Q                  0.010f
-#define DART_RATE_KD_R                  0.012f
+#define DART_RATE_KD_Q                  0.040f
+#define DART_RATE_KD_R                  0.040f
 #define DART_RATE_ACCEL_LPF_ALPHA       0.19f
 #define DART_MOMENT_LIMIT               1.50f
 
 /* 控制分配的标称动压参考速度 (m/s)。q_scale = (V_est/V_nom)², 用于把舵效
- * 归一化到标称动压。原为 control_allocation.c 中的字面量 15.0。
- * 注意 V_est 来自上面那个尚未实测的速度模型 —— V 偏 10%, q_scale 偏 21%,
- * 即控制权限会跟着偏。 */
+ * 归一化到标称动压。 */
 #define DART_Q_NOMINAL_SPEED_MPS        15.0f
 
-/* 控制分配使用固定误差权重；t_go 增益在制导指令端施加，不再切换分配档位。
- * 初值沿用原 0.5<t_go<=1.5 s 档位，权重本身不直接倍乘角速度指令。 */
-#define DART_CA_ROLL_WEIGHT             0.3f
-#define DART_CA_PITCH_WEIGHT            1.5f
-#define DART_CA_YAW_WEIGHT              5.0f
+/* 均衡俯仰与偏航权重，避免同时纠偏时偏航抢占一半俯仰舵面行程。 */
+#define DART_CA_ROLL_WEIGHT             0.4f
+#define DART_CA_PITCH_WEIGHT            3.0f
+#define DART_CA_YAW_WEIGHT              3.0f
 
 /* 姿态估计器。发射阶段禁用加速度修正；飞行中因比力不等于重力，
  * 对加速度修正施加强门控。 */
