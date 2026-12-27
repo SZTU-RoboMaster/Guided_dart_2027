@@ -12,12 +12,16 @@
 #define IMU_H__
 
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef struct {
     float gx, gy, gz;      /* 陀螺角速度 (rad/s) */
     float ax, ay, az;      /* 加速度 (m/s^2) */
     float temp_c;          /* 温度 (°C) */
     bool  data_ready;      /* 数据有效 */
+    /* 芯片坐标系、未校准和未滤波的寄存器值；顺序为加速度、陀螺、温度。 */
+    int16_t raw_sensor[7];
+    uint32_t sample_timestamp_ms; /* 发起本次寄存器读取的主控时刻，分辨率 1 ms */
 } imu_data_t;
 
 void imu_init(void);

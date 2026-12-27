@@ -391,6 +391,7 @@ bool imu_read(imu_data_t *out)
 {
     if (out == NULL || !imu_available || (int32_t)(HAL_GetTick() - next_read_retry_ms) < 0) return false;
     uint8_t raw[14];
+    out->sample_timestamp_ms = HAL_GetTick();
     spi_transfer_ok = true;
     if (!icm_read_regs(ICM_REG_ACCEL_DATA_X1, raw, 14U) || !spi_transfer_ok) {
         /* 一次 DMA 超时不等于传感器永久掉线；短暂退避后继续尝试恢复。 */
@@ -420,6 +421,8 @@ bool imu_read(imu_data_t *out)
     int16_t raw_gy = icm_parse_s16(raw[8], raw[9]);
     int16_t raw_gz = icm_parse_s16(raw[10], raw[11]);
     int16_t raw_t  = icm_parse_s16(raw[12], raw[13]);
+    const int16_t raw_sensor[7] = {raw_ax, raw_ay, raw_az, raw_gx, raw_gy, raw_gz, raw_t};
+    memcpy(out->raw_sensor, raw_sensor, sizeof(raw_sensor));
 
     /* ── 转换为物理量 ── */
     float ax = (float)raw_ax * ACCEL_SCALE;

@@ -34,6 +34,7 @@ static bool dist_first_latched;
 
 static volatile uint8_t control_pending;
 static volatile uint32_t overrun_count;
+static volatile uint32_t sample_sequence;
 static bool ready;
 static dart_status_t status;
 static uint32_t last_vision_generation;
@@ -123,23 +124,14 @@ static void map_sensor_to_body(const imu_data_t *imu,
 }
 
 static float acceleration_correction_weight(float accel_mag,
-                                            float p,
-                                            float q,
-                                            float r,
                                             flight_phase_t phase)
 {
     const float accel_g = accel_mag / 9.80665f;
     if (accel_g < DART_AHRS_ACCEL_MIN_G || accel_g > DART_AHRS_ACCEL_MAX_G) {
         return 0.0f;
     }
-    const float gyro_mag = sqrtf(p * p + q * q + r * r);
-    /* 发射后如果角速度已经很小且加速度回到 1g，说明设备重新静止。
-     * 此时不能继续沿用飞行阶段的 1% 修正，否则陀螺零偏会让姿态持续漂移。 */
-    if (gyro_mag <= DART_AHRS_STATIONARY_GYRO_MAX_RAD_S) {
-        return 1.0f;
-    }
-    /* 结束态不再处于飞行受力过程；若加速度接近 1g，应恢复地面姿态修正，
-     * 否则陀螺零偏会在静止采集期间持续积分，造成俯仰/滚转漂移。 */
+    /* 仅地面和结束阶段使用完整重力修正；低角速度不能证明飞行中静止。
+     * 飞行阶段沿用 master 的保护：发射时关闭，其余阶段保持低权重。 */
     if (phase == PHASE_IDLE || phase == PHASE_ARMED || phase == PHASE_END) {
         return 1.0f;
     }
@@ -195,6 +187,7 @@ dart_status_t dart_control_init(void)
     flight_state_arm(&flight_state);
     control_pending = 0U;
     overrun_count = 0U;
+    sample_sequence = 0U;
     last_vision_generation = 0U;
     have_capture_time = false;
     have_valid_target = false;
@@ -216,6 +209,7 @@ dart_status_t dart_control_init(void)
 void dart_control_timer_isr(void)
 {
     if (!ready) return;
+    ++sample_sequence;
     if (control_pending != 0U) {
         overrun_count++;
         status = DART_ERR_CONTROL_OVERRUN;
@@ -290,10 +284,12 @@ void dart_control_process(void)
     if (!ready || control_pending == 0U) return;
     __disable_irq();
     control_pending = 0U;
+    const uint32_t sequence = sample_sequence;
     __enable_irq();
 
     imu_data_t imu;
     if (!imu_read(&imu)) {
+        ++data.imu_read_failures;
         /* 单次 SPI 失败最常见于发射瞬间的 EMI 毛刺。不复位舵面, 走
          * "零横向力矩 + 保留滚转"的降级输出, 详见 imu_fallback_output()。 */
         status = DART_ERR_IMU_READ;
@@ -310,6 +306,18 @@ void dart_control_process(void)
         status = DART_OK;
     }
 
+    memcpy(data.raw_sensor, imu.raw_sensor, sizeof(data.raw_sensor));
+    data.sample_timestamp_ms = imu.sample_timestamp_ms;
+    data.sample_sequence = sequence;
+    data.control_overruns = overrun_count;
+    data.sample_flags = 0U;
+    for (uint32_t axis = 0U; axis < 6U; ++axis) {
+        /* 在滤波前判断近量程，避免尖峰被低通削弱后失去诊断依据。 */
+        if (imu.raw_sensor[axis] >= 32700 || imu.raw_sensor[axis] <= -32700) {
+            data.sample_flags |= axis < 3U ? 1U : 2U;
+        }
+    }
+
     map_sensor_to_body(&imu, &data.p, &data.q, &data.r,
                        &data.ax, &data.ay, &data.az);
     data.accel_mag = sqrtf(data.ax * data.ax + data.ay * data.ay
@@ -317,11 +325,14 @@ void dart_control_process(void)
 
     flight_phase_t phase_before = flight_state.phase;
     flight_state_update(&flight_state, data.accel_mag, DART_CONTROL_DT);
-    /* 每个控制周期即时判断静止：静止帧立即抑制陀螺零偏积分，运动帧立即
-     * 恢复原始角速度，不引入确认延迟。六轴 IMU 没有绝对航向参考，这只能
-     * 抑制静止零漂，不能凭空校正运动中的绝对偏航。 */
+    /* 地面静止时抑制零漂；飞行中的小角速度也可能是真实运动，必须保留。
+     * 结束态仍允许地面观测；这不是六轴 IMU 的绝对静止或航向判定。 */
     const float gyro_mag = sqrtf(data.p * data.p + data.q * data.q + data.r * data.r);
-    const bool ahrs_stationary = fabsf(data.accel_mag - 9.80665f) < 0.25f
+    const bool ground_phase = flight_state.phase == PHASE_IDLE
+                           || flight_state.phase == PHASE_ARMED
+                           || flight_state.phase == PHASE_END;
+    const bool ahrs_stationary = ground_phase
+                              && fabsf(data.accel_mag - 9.80665f) < 0.25f
                               && gyro_mag < 0.015f;
     const float ahrs_p = ahrs_stationary ? 0.0f : data.p;
     const float ahrs_q = ahrs_stationary ? 0.0f : data.q;
@@ -329,7 +340,6 @@ void dart_control_process(void)
     ahrs_update_weighted(&ahrs, ahrs_p, ahrs_q, ahrs_r,
                          data.ax, data.ay, data.az,
                          acceleration_correction_weight(data.accel_mag,
-                                                        data.p, data.q, data.r,
                                                         flight_state.phase));
     data.roll = ahrs_get_roll(&ahrs);
     data.pitch = ahrs_get_pitch(&ahrs);

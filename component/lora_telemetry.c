@@ -13,13 +13,14 @@
 #include <stdint.h>
 
 #define KEEPALIVE_PERIOD_MS 1000U
-/* 原始 IMU 独立记录 200 Hz；无线预览固定 10 Hz，为反向控制帧留空口。 */
-#define TELEMETRY_PERIOD_MS 100U
-/* 记录期间降低预览占空比，为开始、结束及日志查询保留上行空口。 */
-#define LOGGING_TELEMETRY_PERIOD_MS 1000U
+/* 原始 IMU 独立记录 200 Hz；无线预览 20 Hz，为控制帧留出空口。 */
+#define TELEMETRY_PERIOD_MS 50U
+/* 记录期间仍保持 20 Hz，主控原始数据和实时窗口可以同时观察。 */
+#define LOGGING_TELEMETRY_PERIOD_MS 50U
 #define TELEMETRY_FLAG_SPEED_ESTIMATED 0x08U
 /* cx/cy 在该标志下承载弹道估计器输出的速度方向（毫弧度）。 */
 #define TELEMETRY_FLAG_VELOCITY_DIRECTION 0x10U
+#define TELEMETRY_FLAG_LOS_ANGLES 0x20U
 
 static uint16_t sequence;
 static uint32_t next_keepalive_ms;
@@ -92,22 +93,21 @@ static bool send_flight_telemetry(const dart_data_t *data)
     payload[0] = (uint8_t)data->phase;
     payload[1] = (data->ref_valid ? 0x01U : 0U)
                | (imu_gyro_bias_valid() ? 0x02U : 0U)
-               | (data->impact_detected ? 0x04U : 0U)
-               | (data->ballistic_valid ? TELEMETRY_FLAG_VELOCITY_DIRECTION : 0U);
+               | (data->impact_detected ? 0x04U : 0U);
     /* 当前没有空速/GPS等速度传感器，speed 只能是控制模型估计值。 */
     if (data->phase >= PHASE_LAUNCH && data->phase < PHASE_END
         && !telemetry_is_stationary(data)) {
         payload[1] |= TELEMETRY_FLAG_SPEED_ESTIMATED;
     }
-    if (data->ballistic_valid) {
-        /* 这两个字段原本预留给视觉坐标；速度方向比未发送的视觉坐标更能
-           帮助地面站区分三轴运动，旧接收端仍可按 cx/cy 读取而不破坏帧长。 */
-        const int16_t velocity_yaw = scaled_i16(data->velocity_yaw_rad, 1000.0f);
-        const int16_t velocity_pitch = scaled_i16(data->velocity_pitch_rad, 1000.0f);
-        payload[2] = (uint8_t)(velocity_yaw & 0xFF);
-        payload[3] = (uint8_t)((uint16_t)velocity_yaw >> 8);
-        payload[4] = (uint8_t)(velocity_pitch & 0xFF);
-        payload[5] = (uint8_t)((uint16_t)velocity_pitch >> 8);
+    /* cx/cy 位置用于实时显示补偿后的视觉偏角，单位为毫弧度。 */
+    if (data->vision_fps > 0.0f && isfinite(data->los_yaw) && isfinite(data->los_pitch)) {
+        const int16_t los_yaw = scaled_i16(data->los_yaw, 1000.0f);
+        const int16_t los_pitch = scaled_i16(data->los_pitch, 1000.0f);
+        payload[1] |= TELEMETRY_FLAG_LOS_ANGLES;
+        payload[2] = (uint8_t)(los_yaw & 0xFF);
+        payload[3] = (uint8_t)((uint16_t)los_yaw >> 8);
+        payload[4] = (uint8_t)(los_pitch & 0xFF);
+        payload[5] = (uint8_t)((uint16_t)los_pitch >> 8);
     }
     const int16_t rates[] = {
         scaled_i16(data->p, 1000.0f), scaled_i16(data->q, 1000.0f), scaled_i16(data->r, 1000.0f),

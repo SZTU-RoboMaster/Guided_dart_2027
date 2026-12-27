@@ -15,6 +15,9 @@
 #include "imu_calibration.h"
 #include "imu_log.h"
 #include "lora_telemetry.h"
+#include "external_flash.h"
+#include "imu.h"
+#include "servo.h"
 #include "usart.h"
 #include <string.h>
 
@@ -23,6 +26,33 @@ static uint32_t log_read_offset;
 static uint32_t next_log_read_ms;
 static uint8_t log_read_length;
 static uint8_t log_read_remaining;
+static bool send_reply(uint8_t type, const uint8_t *payload, uint8_t length);
+
+static void send_self_test(void)
+{
+    const dart_data_t *data = dart_data_get();
+    uint16_t servos[SERVO_COUNT] = {0U};
+    uint32_t jedec = 0U;
+    uint16_t mask = 0U;
+    if (imu_is_available()) mask |= 1U << 0;
+    if (external_flash_read_jedec(&jedec)) mask |= 1U << 1;
+    servo_get_pulse_us(servos);
+    bool servo_ok = true;
+    for (uint32_t index = 0U; index < SERVO_COUNT; ++index) {
+        if (servos[index] < 500U || servos[index] > 2500U) servo_ok = false;
+    }
+    if (servo_ok) mask |= 1U << 2;
+    if (data != 0 && data->phase <= PHASE_END) mask |= 1U << 3;
+
+    /* 位 0 IMU、位 1 外挂 Flash、位 2 舵机脉宽、位 3 控制状态。 */
+    uint8_t payload[7] = {
+        (uint8_t)mask, (uint8_t)(mask >> 8U),
+        data == 0 ? (uint8_t)PHASE_IDLE : (uint8_t)data->phase,
+        imu_gyro_bias_valid() ? 1U : 0U,
+        (uint8_t)(jedec >> 16U), (uint8_t)(jedec >> 8U), (uint8_t)jedec
+    };
+    send_reply(LORA_MSG_SELF_TEST, payload, sizeof(payload));
+}
 static void put_u32_le(uint8_t *target, uint32_t value)
 {
     target[0] = (uint8_t)value;
@@ -95,6 +125,15 @@ int lora_param_handle_frame(uint8_t message_type,
 {
     if (message_type == LORA_MSG_DEVICE_INFO) {
         lora_param_send_device_info();
+        return 1;
+    }
+    if (message_type == LORA_MSG_SELF_TEST) {
+        const dart_data_t *data = dart_data_get();
+        if (data != 0 && data->phase != PHASE_IDLE && data->phase != PHASE_ARMED) {
+            send_ack(message_type, 2U);
+            return 1;
+        }
+        send_self_test();
         return 1;
     }
     if (message_type == LORA_MSG_CALIBRATE_GYRO) {

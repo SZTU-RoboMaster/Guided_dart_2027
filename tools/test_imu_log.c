@@ -1,5 +1,6 @@
 /* 用缩小的日志区模拟扇区跨越、循环覆盖、重启和旧数据隔离。 */
 #include "imu_log.h"
+#include "lora_protocol.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -72,6 +73,10 @@ static void capture_samples(uint32_t count)
     data.az = -9.80665f;
     for (uint32_t i = 0; i < count; ++i) {
         tick_ms += 5U;
+        data.sample_timestamp_ms = tick_ms;
+        data.sample_sequence = tick_ms / 5U;
+        data.raw_sensor[0] = 1234;
+        data.raw_sensor[6] = 128;
         imu_log_capture(&data);
         imu_log_process();
     }
@@ -112,32 +117,41 @@ int main(void)
     finish_log();
     imu_log_info_t info;
     imu_log_get_info(&info);
-    assert(info.state == IMU_LOG_READY && info.record_count == 172U);
-    assert(timestamp_at(0U) == first_last_tick - 171U * 5U
-           && timestamp_at(171U) == first_last_tick);
+    assert(info.state == IMU_LOG_READY && info.record_count == 108U);
+    assert(info.record_size == 64U);
+    uint8_t full_record[64];
+    assert(imu_log_read(0U, full_record, 40U));
+    assert(imu_log_read(40U, full_record + 40U, 24U));
+    imu_log_record_t restored;
+    memcpy(&restored, full_record, sizeof(restored));
+    assert(restored.raw_sensor[0] == 1234 && restored.raw_sensor[6] == 128);
+    assert(restored.sample_sequence == restored.timestamp_ms / 5U);
+    assert(restored.crc16 == lora_protocol_crc16(full_record, 62U));
+    assert(timestamp_at(0U) == first_last_tick - 107U * 5U
+           && timestamp_at(107U) == first_last_tick);
 
     imu_log_init();
     imu_log_get_info(&info);
-    assert(info.record_count == 172U && timestamp_at(0U) == 645U);
+    assert(info.record_count == 108U && timestamp_at(0U) == 965U);
 
     assert(imu_log_start(IMU_LOG_SAMPLE_RATE_HZ));
-    capture_samples(300U);
+    capture_samples(302U);
     const uint32_t second_last_tick = tick_ms;
     imu_log_init();
     imu_log_get_info(&info);
-    /* 掉电前尚在 RAM 的末尾四帧不能伪装成已经持久化。 */
-    assert(info.state == IMU_LOG_READY && info.record_count == 168U);
-    assert(timestamp_at(0U) == second_last_tick - 171U * 5U
-           && timestamp_at(167U) == second_last_tick - 4U * 5U);
+    /* 掉电前尚在 RAM 的末尾两帧不能伪装成已经持久化。 */
+    assert(info.state == IMU_LOG_READY && info.record_count == 108U);
+    assert(timestamp_at(0U) == second_last_tick - 109U * 5U
+           && timestamp_at(107U) == second_last_tick - 2U * 5U);
 
     assert(imu_log_start(IMU_LOG_SAMPLE_RATE_HZ));
     capture_samples(600U);
     const uint32_t third_last_tick = tick_ms;
     finish_log();
     imu_log_get_info(&info);
-    assert(info.record_count == 216U);
-    assert(timestamp_at(0U) == third_last_tick - 215U * 5U
-           && timestamp_at(215U) == third_last_tick);
+    assert(info.record_count == 88U);
+    assert(timestamp_at(0U) == third_last_tick - 87U * 5U
+           && timestamp_at(87U) == third_last_tick);
 
     assert(imu_log_start(IMU_LOG_SAMPLE_RATE_HZ));
     capture_samples(8U);
@@ -147,16 +161,34 @@ int main(void)
     assert(info.record_count == 8U && timestamp_at(7U) == fourth_last_tick);
 
     assert(imu_log_start(IMU_LOG_SAMPLE_RATE_HZ));
-    /* 主循环暂时没有服务 Flash 时，256 条缓冲不能因 uint8_t 溢出卡住。 */
+    /* 日志加宽后仍只使用 8 KB RAM，完整缓冲可异步写完。 */
     dart_data_t data = {0};
     data.phase = PHASE_GUIDE;
-    for (uint32_t i = 0U; i < 256U; ++i) {
+    for (uint32_t i = 0U; i < 128U; ++i) {
         tick_ms += 5U;
+        data.sample_timestamp_ms = tick_ms;
         imu_log_capture(&data);
     }
     finish_log();
     imu_log_get_info(&info);
-    assert(info.record_count == 256U);
+    assert(info.record_count == 128U);
+
+    /* 模拟升级前留下的 V2 日志，重启后必须仍按 32 字节读取且不擦除。 */
+    memset(flash_memory, 0xFF, sizeof(flash_memory));
+    const uint32_t legacy_header[] = {0x474F4C49U, 0x00200002U, 200U, 1U, 32U, 1U, 0xA55AA55AU};
+    memcpy(flash_memory + 0x80000U, legacy_header, sizeof(legacy_header));
+    uint8_t legacy_record[32] = {0};
+    legacy_record[0] = 123U;
+    const uint16_t legacy_crc = lora_protocol_crc16(legacy_record, 30U);
+    memcpy(legacy_record + 30U, &legacy_crc, sizeof(legacy_crc));
+    memcpy(flash_memory + 0x81000U, legacy_record, sizeof(legacy_record));
+    imu_log_init();
+    imu_log_get_info(&info);
+    assert(info.state == IMU_LOG_READY && info.record_size == 32U && info.data_bytes == 32U);
+    uint8_t legacy_readback[32];
+    assert(imu_log_read(0U, legacy_readback, sizeof(legacy_readback)));
+    assert(memcmp(legacy_record, legacy_readback, sizeof(legacy_record)) == 0);
+    assert(!imu_log_start(100U));
     puts("IMU circular log tests passed");
     return 0;
 }

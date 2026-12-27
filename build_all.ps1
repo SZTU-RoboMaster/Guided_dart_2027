@@ -60,6 +60,8 @@ if ($LASTEXITCODE -ne 0) { throw "Protocol test failed." }
 if ($LASTEXITCODE -ne 0) { throw "LoRa profile test failed." }
 $HostGcc = Get-Command gcc -ErrorAction SilentlyContinue
 if ($HostGcc) {
+    & $Python (Join-Path $Root "tools\test_attitude_policy.py")
+    if ($LASTEXITCODE -ne 0) { throw "AHRS policy comparison failed." }
     $LogTest = Join-Path $BuildRoot "imu_log_test.exe"
     & $HostGcc.Source -std=c11 -O0 -Wall -Wextra -Werror `
         '-DIMU_LOG_REGION_SIZE=0x3000UL' `

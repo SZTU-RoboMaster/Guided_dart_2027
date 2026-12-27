@@ -109,7 +109,15 @@ typedef struct {
     float track_pitch_rate_rad_s;
     bool ballistic_valid;
 
-  float q_cmd;                 /* 本周期送入角速度内环的俯仰指令，单位 rad/s */
+    float q_cmd;                 /* 本周期送入角速度内环的俯仰指令，单位 rad/s */
+
+    /* 采集诊断：原码使用芯片坐标系，其余姿态/加速度仍使用机体坐标系。 */
+    int16_t raw_sensor[7];
+    uint32_t sample_timestamp_ms;
+    uint32_t sample_sequence;
+    uint32_t imu_read_failures;
+    uint32_t control_overruns;
+    uint16_t sample_flags; /* 位 0：加速度接近量程；位 1：陀螺接近量程 */
 
 } dart_data_t;
 
