@@ -2,16 +2,16 @@
 
 ## 工程入口
 
-只在仓库根目录下执行构建。根目录源码就是 App，`bootloader/` 是启动工程，`groundstation/` 是 Windows 上位机，`tools/` 是命令行工具，`out/` 是正式产物。
+只在仓库根目录下执行构建。根目录源码就是 App，`groundstation/` 是 Windows 上位机，`tools/` 是命令行工具，`out/` 是正式产物。
 
 ## 固件编译
 
 ```powershell
-cd D:\JetBrains\CLionworkspace\Guided_dart_2027
-.\build_all.ps1 -Configuration Release -Version 1
+cd D:\cj\Documents\GitHub\Guided_dart_2027
+.\build_all.ps1 -Configuration Release
 ```
 
-该命令只构建 App、Bootloader 和固件产物，不打包上位机。Boot、App、App-SWD 和合并 BIN/ELF 全部输出到 `out\firmware`。
+该命令只构建并校验 App，不打包上位机。固件镜像输出到 `out\firmware`，包含 `Guided_dart_app.bin` 和 `Guided_dart_app.elf`，链接与装载地址均为 `0x08000000`。
 
 如需显式指定工具链：
 
@@ -22,10 +22,8 @@ cd D:\JetBrains\CLionworkspace\Guided_dart_2027
 烧录方式：
 
 ```powershell
-.\tools\flash_swd.ps1 -Mode Boot     # 仅 Boot
-.\tools\flash_swd.ps1 -Mode App      # 仅 App
-.\tools\flash_swd.ps1 -Mode BootApp  # 分别烧录 Boot + App
-.\tools\flash_swd.ps1 -Mode All      # 合并整片
+.\tools\flash_swd.ps1                 # 烧录 out\firmware\Guided_dart_app.bin 到 0x08000000
+.\tools\flash_swd.ps1 -Image <BIN>    # 烧录指定 BIN 镜像
 ```
 
 开始前可先运行一次工程检查：
@@ -68,9 +66,7 @@ python -m pip install -r requirements.txt
 .\build_windows.ps1
 ```
 
-生成 `out\groundstation\GuidedDartGroundStation.exe`。选择实际枚举的串口后即可查看遥测、读写运行期参数和进入升级页。
-
-OTA 页面必须选择 `out\firmware\Guided_dart_app.bin`（或 `out\build\app\Guided_dart_2027.bin`）。`out\firmware\Guided_dart_initial_full.bin` 只用于首次 ST-Link 整片烧录，不能作为无线升级输入。
+生成 `out\groundstation\GuidedDartGroundStation.exe`。选择实际枚举的串口后即可查看遥测、读写运行期参数和查看原始 IMU 日志。
 
 ## 发布前自检
 
@@ -80,8 +76,6 @@ python .\tools\test_lora_profiles.py
 python -m py_compile .\groundstation\main.py .\groundstation\protocol.py .\lora_profiles.py .\tools\guided_dart_tool.py
 ```
 
-## OTA 当前实现边界
+## 烧录边界
 
-外挂 W25Q128 已划分为两个 128 KB 镜像槽：A=`0x000000`、B=`0x020000`，槽头和活动槽元数据独立保存。Bootloader 接收升级包时先写备用槽，不再先擦除正在运行的内部 App；整包 CRC 校验成功后才复制到内部 App。复制中断或掉电导致内部 App 无效时，Bootloader 会从上一次活动槽恢复。
-
-应用运行期的看门狗级故障确认/自动回滚还没有启用，等 LoRa 链路和现场升级流程验证后再增加，避免把故障定位和无线链路问题混在一起。
+固件已移除 Bootloader 和无线 OTA。主控上电后直接从内部 Flash `0x08000000` 运行 App，升级或调试均通过 ST-Link/SWD 烧录普通 App BIN 或 ELF。

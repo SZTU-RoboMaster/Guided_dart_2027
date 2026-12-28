@@ -6,8 +6,7 @@
  * @author  Guided Dart 项目维护者
  * @date    2026-10-07
  * @version 1.0
- * @note    最大总长 58 字节；OTA DATA 另占块号和长度 3 字节，
- *          因此每帧固件数据最多 42 字节。
+ * @note    最大总长 58 字节。
  */
 #ifndef LORA_PROTOCOL_H__
 #define LORA_PROTOCOL_H__
@@ -36,9 +35,6 @@ typedef enum {
     LORA_MSG_LOG_INFO     = 0x32U,
     LORA_MSG_LOG_READ     = 0x33U,
     LORA_MSG_LOG_DATA     = 0x34U,
-    LORA_MSG_UPDATE_BEGIN = 0x20U,
-    LORA_MSG_UPDATE_DATA  = 0x21U,
-    LORA_MSG_UPDATE_END   = 0x22U,
     LORA_MSG_ACK           = 0x7EU,
     LORA_MSG_ERROR         = 0x7FU
 } lora_message_type_t;
@@ -53,7 +49,7 @@ uint16_t lora_protocol_crc16(const uint8_t *data, size_t length);
 
 /**
  * @brief  按统一协议组装完整 LoRa 帧。
- * @param  payload_length 最大为 45 字节；OTA DATA 中的固件字节最多 42。
+ * @param  payload_length 最大为 45 字节。
  * @param  frame_capacity 输出缓冲区容量，单位字节。
  * @return 成功时为完整帧长度；参数或容量无效时为 0。
  */

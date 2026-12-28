@@ -1,8 +1,7 @@
 /**
  * @file    lora_param.c
  * @brief   App 侧设备信息、参数、校准和 IMU 日志消息分派。
- * @details OTA 完成后，设备信息应答携带内部 App 元数据页的版本与 CRC32，
- *          供上位机确认新 App 已重启；升级数据帧不在本文件处理。
+ * @details 设备信息应答携带固定版本号，供上位机确认当前 App 已响应。
  * @author  Guided Dart 项目维护者
  * @date    2026-10-07
  * @version 1.0
@@ -99,7 +98,7 @@ void lora_param_process(void)
 
 static void send_ack(uint8_t original_type, uint8_t status)
 {
-    /* 与 Bootloader 统一：next_chunk(2)、原消息类型(1)、状态码(1)。 */
+    /* 保留字段(2)、原消息类型(1)、状态码(1)。 */
     uint8_t payload[4] = {0U, 0U, original_type, status};
     send_reply(LORA_MSG_ACK, payload, sizeof(payload));
 }
@@ -179,7 +178,7 @@ int lora_param_handle_frame(uint8_t message_type,
     }
     if (message_type == LORA_MSG_LOG_START && payload_length >= 2U) {
         const uint16_t rate = (uint16_t)payload[0] | ((uint16_t)payload[1] << 8U);
-        /* 日志区与 OTA 分离；任何飞行阶段都允许采集，擦除在主循环中异步完成。 */
+        /* 日志区独立于参数区；任何飞行阶段都允许采集，擦除在主循环中异步完成。 */
         const uint8_t status = rate != IMU_LOG_SAMPLE_RATE_HZ ? 4U
                              : imu_log_start(rate) ? 0U : 3U;
         send_ack(message_type, status);
@@ -221,17 +220,14 @@ int lora_param_handle_frame(uint8_t message_type,
 }
 
 /**
- * @brief  上报当前内部 App 元数据中的版本和 CRC32。
- * @details 载荷前 7 字节为设备标识；第 7~10 字节为版本，第 11~14 字节
- *          为镜像 CRC32，均按小端序发送。上位机与本次 BIN 计算值比较。
+ * @brief  上报当前 App 版本信息。
+ * @details 载荷前 7 字节为设备标识；第 7~10 字节为固定版本号 1，
+ *          第 11~14 字节保留为 0，均按小端序发送。
  */
 void lora_param_send_device_info(void)
 {
     uint8_t info[15] = {1U, 0U, 0U, 0U, 0x47U, 0x44U, 0x31U};
-    /* 末页元数据由 Bootloader 在成功复制 App 后写入。把版本和 CRC
-     * 放入设备信息，使上位机能够确认“重启的是本次升级的 App”。 */
-    const uint32_t *metadata = (const uint32_t *)0x0801F800UL;
-    memcpy(&info[7], &metadata[3], sizeof(uint32_t));
-    memcpy(&info[11], &metadata[2], sizeof(uint32_t));
+    put_u32_le(&info[7], 1U);
+    put_u32_le(&info[11], 0U);
     send_reply(LORA_MSG_DEVICE_INFO, info, sizeof(info));
 }

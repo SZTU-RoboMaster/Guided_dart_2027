@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* 参数区位于 OTA 槽位和活动槽位元数据之后，不与镜像擦除范围重叠。 */
+/* 参数区位于外挂 Flash 固定地址区域，与日志区独立。 */
 #define IMU_CALIBRATION_ADDRESS 0x050000UL
 #define IMU_CALIBRATION_MAGIC 0x43414C31UL
 #define IMU_CALIBRATION_COMMIT 0xA55AA55AUL

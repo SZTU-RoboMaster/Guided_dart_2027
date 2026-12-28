@@ -1,6 +1,6 @@
 /**
  * @file    external_flash.h
- * @brief   App 与 Bootloader 共用的外挂 W25Q128 存储接口。
+ * @brief   外挂 W25Q128 参数与日志存储接口。
  * @author  Guided Dart 项目维护者
  * @date    2026-10-07
  * @version 1.0

@@ -1,12 +1,12 @@
 /**
  * @file    lora_protocol.c
  * @brief   LoRa 统一二进制帧协议实现。
- * @details 供 App 和 Bootloader 共用帧组装及 CRC16-CCITT；所有多字节字段
+ * @details 提供 LoRa 帧组装及 CRC16-CCITT；所有多字节字段
  *          采用小端序，CRC 覆盖 version 到 payload 的字节。
  * @author  Guided Dart 项目维护者
  * @date    2026-10-07
  * @version 1.0
- * @note    本文件只处理字节级协议，不负责 UART 重传或升级状态机。
+ * @note    本文件只处理字节级协议，不负责 UART 重传或命令处理。
  */
 #include "lora_protocol.h"
 

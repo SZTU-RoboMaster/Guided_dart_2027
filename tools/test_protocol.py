@@ -17,12 +17,10 @@ from protocol import (  # noqa: E402
     Frame,
     FrameParser,
     MAX_FRAME,
-    MSG_UPDATE_DATA,
     Telemetry,
     build_frame,
     build_calibrate_gyro,
     build_self_test,
-    build_update_data,
     crc16,
     estimate_trajectory,
     estimate_inertial_trajectory,
@@ -54,7 +52,6 @@ from protocol import (  # noqa: E402
     decode_telemetry,
     phase_name,
     parse_ack,
-    validate_app_image,
 )
 
 
@@ -85,7 +82,6 @@ def test_capture_buttons() -> None:
     station.capture_state = "idle"
     station.finish_requested = False
     station.log_lock = threading.Lock()
-    station.update_lock = threading.Lock()
     station.status_var = Mock()
     station.capture_var = Mock()
     station.capture_progress_var = Mock()
@@ -264,7 +260,7 @@ def test_log_csv_roundtrip(diagnostic: bool = False) -> None:
 
 def main() -> None:
     payload = bytes(range(45))
-    frame = build_frame(MSG_UPDATE_DATA, 7, payload)
+    frame = build_frame(MSG_LOG_DATA, 7, payload)
     assert len(frame) == MAX_FRAME
     parser = FrameParser()
     assert parser.feed(frame[:5]) == []
@@ -276,9 +272,6 @@ def main() -> None:
     corrupted[-1] ^= 0x01
     assert parser.feed(corrupted) == []
 
-    update = build_update_data(3, b"abc")
-    assert len(update) <= MAX_FRAME
-    assert len(build_update_data(4, b"x" * 42)) == MAX_FRAME
     assert phase_name(0) == "待机"
     assert phase_name(8) == "结束"
     assert crc16(b"123456789") == 0x29B1
@@ -332,14 +325,6 @@ def main() -> None:
     assert decode_imu_log_records(tagged_record)[0].phase == 8
     assert parse_ack(decoded[0]) is None
     assert FrameParser().feed(build_calibrate_gyro())[0].message_type == 0x14
-
-    valid_image = struct.pack("<II", 0x20007FE0, 0x08004009) + b"\x00" * 32
-    validate_app_image(valid_image)
-    try:
-        validate_app_image(struct.pack("<II", 0x20001000, 0x08000009))
-        raise AssertionError("错误链接地址未被拒绝")
-    except ValueError:
-        pass
 
     def sample(flight_time: float, pitch: float, yaw: float,
                phase: int = 2) -> Telemetry:

@@ -173,7 +173,7 @@ int main(void)
     imu_log_get_info(&info);
     assert(info.record_count == 128U);
 
-    /* 模拟升级前留下的 V2 日志，重启后必须仍按 32 字节读取且不擦除。 */
+    /* 模拟旧版格式留下的 V2 日志，重启后必须仍按 32 字节读取且不擦除。 */
     memset(flash_memory, 0xFF, sizeof(flash_memory));
     const uint32_t legacy_header[] = {0x474F4C49U, 0x00200002U, 200U, 1U, 32U, 1U, 0xA55AA55AU};
     memcpy(flash_memory + 0x80000U, legacy_header, sizeof(legacy_header));

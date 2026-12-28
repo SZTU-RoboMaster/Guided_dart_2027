@@ -1,8 +1,7 @@
 /**
  * @file    external_flash.c
  * @brief   W25Q128 的 SPI2 最小读、页写和 4 KB 扇区擦除驱动。
- * @details Bootloader 使用它保存 OTA A/B 镜像、活动元数据和会话检查点；
- *          App 复用同一接口保存校准参数和原始 IMU 日志。
+ * @details 应用使用它保存校准参数、原始 IMU 日志和会话数据。
  * @author  Guided Dart 项目维护者
  * @date    2026-10-07
  * @version 1.0

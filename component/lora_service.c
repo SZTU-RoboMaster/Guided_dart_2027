@@ -1,15 +1,12 @@
 /**
- * @file    lora_update.c
- * @brief   App 侧 LoRa 接收与 OTA 切换入口。
+ * @file    lora_service.c
+ * @brief   App 侧 LoRa 接收与消息分派入口。
  * @details USART1 中断只把字节压入环形缓冲；主循环恢复帧并验证 CRC16。
- *          收到 UPDATE_BEGIN 后写入保留 RAM 标志、发送过渡 ACK，再复位交给
- *          Bootloader；App 不擦写自身内部 Flash。
  * @author  Guided Dart 项目维护者
  * @date    2026-10-07
  * @version 1.0
- * @note    状态 0xFE 仅表示准备重启，不表示 Bootloader 已接受镜像。
  */
-#include "lora_update.h"
+#include "lora_service.h"
 #include "lora_protocol.h"
 #include "lora_param.h"
 #include "lora_telemetry.h"
@@ -17,9 +14,6 @@
 #include "main.h"
 #include <stdbool.h>
 #include <string.h>
-
-#define BOOT_REQUEST_ADDRESS 0x20007FF0UL
-#define BOOT_REQUEST_MAGIC   0x42555044UL
 
 static uint8_t rx_byte;
 static uint8_t rx_ring[256];
@@ -43,42 +37,13 @@ static bool ring_pop(uint8_t *value)
     return available;
 }
 
-static void send_reboot_ack(void)
-{
-    /* ACK 布局与 Bootloader 一致，status=0xFE 供上位机区分过渡阶段。 */
-    uint8_t payload[4] = {0U, 0U, LORA_MSG_UPDATE_BEGIN, 0xFEU};
-    uint8_t frame[LORA_PROTOCOL_MAX_FRAME];
-    const size_t length = lora_protocol_build(
-        LORA_MSG_ACK, 0U, HAL_GetTick(), payload, sizeof(payload),
-        frame, sizeof(frame));
-    if (length == 0U) return;
-    for (uint32_t retry = 0U; retry < 50U; ++retry) {
-        if (huart1.gState == HAL_UART_STATE_READY) {
-            (void)HAL_UART_Transmit(&huart1, frame, (uint16_t)length, 100U);
-            return;
-        }
-        HAL_Delay(1U);
-    }
-}
-
 static void handle_frame(const uint8_t *frame)
 {
-    /* 参数、校准、设备信息和原始日志在 App 中处理；只有 BEGIN 触发复位。 */
+    /* 参数、校准、设备信息和原始日志均由 App 直接处理。 */
     const uint8_t message_type = frame[3];
     const uint8_t payload_length = frame[10];
-    if (message_type != LORA_MSG_UPDATE_BEGIN) {
-        lora_telemetry_pause();
-        (void)lora_param_handle_frame(message_type, &frame[11], payload_length);
-        return;
-    }
-    if (payload_length < 12U) return;
-
-    /* 收到升级会话后立即请求 Bootloader，App 不直接擦写自身 Flash。 */
-    volatile uint32_t *request = (volatile uint32_t *)BOOT_REQUEST_ADDRESS;
-    *request = BOOT_REQUEST_MAGIC;
-    send_reboot_ack();
-    HAL_Delay(20U);
-    NVIC_SystemReset();
+    lora_telemetry_pause();
+    (void)lora_param_handle_frame(message_type, &frame[11], payload_length);
 }
 
 static void consume_byte(uint8_t byte)
@@ -120,21 +85,20 @@ static void consume_byte(uint8_t byte)
 
 /**
  * @brief  初始化 USART1 单字节中断接收，并发送 App 启动设备信息。
- * @note   设备信息可用于上位机在 END 后核对实际运行版本和镜像 CRC。
+ * @note   设备信息可用于上位机确认当前 App 已正常响应。
  */
-void lora_update_init(void)
+void lora_service_init(void)
 {
     rx_head = 0U;
     rx_tail = 0U;
     frame_length = 0U;
     rx_restart_pending = HAL_UART_Receive_IT(&huart1, &rx_byte, 1U) != HAL_OK;
-    /* 主动发送一次启动完成通知；上位机即使尚未发起查询，也能确认
-     * 目标板已经离开 Bootloader 并进入新的 App。 */
+    /* 主动发送一次启动完成通知，便于上位机确认 App 已运行。 */
     lora_param_send_device_info();
 }
 
-/** @brief 在主循环消费 ISR 缓冲；不得从中断回调内执行 OTA 复位。 */
-void lora_update_process(void)
+/** @brief 在主循环消费 ISR 缓冲。 */
+void lora_service_process(void)
 {
     if (rx_restart_pending) {
         /* USART1 过载或噪声错误会停止单字节接收；在主循环清错并重新挂接。 */
@@ -152,7 +116,7 @@ void lora_update_process(void)
     while (ring_pop(&byte)) consume_byte(byte);
 }
 
-void lora_update_uart_error(void)
+void lora_service_uart_error(void)
 {
     rx_restart_pending = true;
 }

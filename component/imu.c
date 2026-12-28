@@ -327,7 +327,7 @@ void imu_init(void)
     /* ── 3. 读取 WHO_AM_I ── */
     uint8_t whoami = icm_read_reg(ICM_REG_WHO_AM_I);
     if (!spi_transfer_ok || whoami != ICM_WHO_AM_I_VAL) {
-        /* 传感器未连接时不能阻塞主循环，必须保留 LoRa 升级和诊断通道。 */
+        /* 传感器未连接时不能阻塞主循环，必须保留 LoRa 遥测和诊断通道。 */
         return;
     }
     imu_available = true;

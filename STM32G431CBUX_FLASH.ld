@@ -44,10 +44,8 @@ _Min_Stack_Size = 0x400; /* required amount of stack */
 /* Memories definition */
 MEMORY
 {
-  /* RAM 末尾 16 字节用于 Bootloader/App 复位请求标志。 */
-  RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 32736
-  /* 前 16KB 保留给独立 Bootloader，末尾 2KB 保留升级元数据。 */
-  FLASH    (rx)    : ORIGIN = 0x8004000,   LENGTH = 110K
+  RAM    (xrw)    : ORIGIN = 0x20000000,   LENGTH = 32K
+  FLASH    (rx)    : ORIGIN = 0x8000000,   LENGTH = 128K
 }
 
 /* Sections */

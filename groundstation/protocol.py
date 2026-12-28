@@ -1,11 +1,10 @@
 """@file protocol.py
-@brief Guided Dart LoRa 帧编解码与 OTA 报文构造。
-@details 帧层统一使用 CRC16；固件镜像另用 CRC32 校验整包内容。
-         轨迹拟合与原始日志解码也复用本模块中的协议数据结构。
+@brief Guided Dart LoRa 帧编解码与消息构造。
+@details 帧层统一使用 CRC16；轨迹拟合与原始日志解码也复用本模块中的协议数据结构。
 @author Guided Dart 项目维护者
 @date 2026-10-07
 @version 1.0
-@note OTA DATA 的 42 字节上限来自当前 58 字节无线帧约束。
+@note 单帧载荷最大 45 字节，完整帧最大 58 字节。
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ import struct
 import math
 import re
 import time
-import zlib
 from dataclasses import dataclass
 from statistics import median
 
@@ -27,18 +25,11 @@ MAGIC = b"\xA5\x5A"
 VERSION = 1
 MAX_FRAME = 58
 UART_BAUDRATE = 115200
-UPDATE_CHUNK_SIZE = 42
-# 新版 Bootloader 每 4 片累计确认；片间保留一个空口包时长的安全余量。
-UPDATE_WINDOW_SIZE = 4
-UPDATE_INTERFRAME_DELAY_S = 0.03
 MSG_TELEMETRY = 0x01
 MSG_KEEPALIVE = 0x02
 MSG_DEVICE_INFO = 0x13
 MSG_CALIBRATE_GYRO = 0x14
 MSG_SELF_TEST = 0x15
-MSG_UPDATE_BEGIN = 0x20
-MSG_UPDATE_DATA = 0x21
-MSG_UPDATE_END = 0x22
 MSG_ACK = 0x7E
 MSG_PARAM_READ = 0x10
 MSG_PARAM_WRITE = 0x11
@@ -83,9 +74,6 @@ PHASE_NAMES = {
 def phase_name(phase: int) -> str:
     """将固件阶段枚举转换为中文；未知值保留数值便于诊断。"""
     return PHASE_NAMES.get(phase, f"未知阶段({phase})")
-APP_ADDRESS = 0x08004000
-APP_END_ADDRESS = 0x0801F800
-APP_MAX_SIZE = 110 * 1024
 
 
 def crc16(data: bytes) -> int:
@@ -389,23 +377,6 @@ class TextTelemetryParser:
         return samples
 
 
-def build_update_begin(size: int, image_crc: int, version: int) -> bytes:
-    """按小端序发送镜像长度、CRC32 和版本，触发 Boot 会话建立或续传。"""
-    return build_frame(MSG_UPDATE_BEGIN, 0, struct.pack("<III", size, image_crc, version))
-
-
-def build_update_data(chunk: int, data: bytes) -> bytes:
-    """发送带块号和实际长度的数据；末块允许小于 42 字节。"""
-    if not 0 < len(data) <= UPDATE_CHUNK_SIZE:
-        raise ValueError(f"升级块长度必须为 1~{UPDATE_CHUNK_SIZE} 字节")
-    return build_frame(MSG_UPDATE_DATA, chunk, struct.pack("<HB", chunk, len(data)) + data)
-
-
-def build_update_end() -> bytes:
-    """通知 Boot 验证整个备用槽并安装到内部 App 分区。"""
-    return build_frame(MSG_UPDATE_END, 0)
-
-
 def build_param_read(param_id: int) -> bytes:
     return build_frame(MSG_PARAM_READ, 0, bytes((param_id & 0xFF,)))
 
@@ -434,28 +405,11 @@ def build_param_save() -> bytes:
 
 
 def parse_ack(frame: Frame) -> tuple[int, int, int] | None:
-    """将 ACK 载荷解析为原始类型、状态码和 Boot 的下一待发块号。"""
+    """将 ACK 载荷解析为原始类型、状态码和保留字段。"""
     if frame.message_type != MSG_ACK or len(frame.payload) != 4:
         return None
-    next_chunk, original_type, status = struct.unpack("<HBB", frame.payload)
-    return original_type, status, next_chunk
-
-
-def image_crc32(image: bytes) -> int:
-    """计算与 Boot 端反射式 CRC32 实现一致的整镜像校验值。"""
-    return zlib.crc32(image) & 0xFFFFFFFF
-
-
-def validate_app_image(image: bytes) -> None:
-    """拒绝整片镜像、错误链接地址和超过 App 分区容量的固件。"""
-    if not 8 <= len(image) <= APP_MAX_SIZE:
-        raise ValueError("App BIN 必须包含向量表且不超过 110 KB")
-    stack_pointer, reset_handler = struct.unpack_from("<II", image, 0)
-    reset_handler &= ~1
-    if not 0x20000000 <= stack_pointer <= 0x20007FE0 or stack_pointer % 8:
-        raise ValueError("App BIN 的初始栈地址不在 STM32G431 RAM 范围")
-    if not APP_ADDRESS <= reset_handler < APP_END_ADDRESS:
-        raise ValueError("App BIN 的复位入口不在 App 分区")
+    reserved, original_type, status = struct.unpack("<HBB", frame.payload)
+    return original_type, status, reserved
 
 
 def _angle_delta(current: float, reference: float) -> float:

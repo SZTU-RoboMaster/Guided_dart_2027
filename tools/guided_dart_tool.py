@@ -1,11 +1,9 @@
 """@file guided_dart_tool.py
-@brief Guided Dart 固件镜像生成、校验及 LoRa 模块维护工具。
-@details 将独立 Boot/App BIN 组合成首次 SWD 烧录镜像，并为 App-SWD
-         镜像附上末页元数据；普通 LoRa OTA 仍只传独立 App BIN。
+@brief Guided Dart 固件镜像校验及 LoRa 模块维护工具。
+@details 校验普通 Flash 烧录的 App BIN 的向量表和容量，并提供 LoRa 模块配置与探测。
 @author Guided Dart 项目维护者
 @date 2026-10-07
-@version 1.0
-@note 合并 ELF 仅封装整片装载内容，不包含 Boot/App 源码调试符号。
+@version 1.1
 """
 
 from __future__ import annotations
@@ -13,9 +11,7 @@ from __future__ import annotations
 import argparse
 import sys
 import struct
-import subprocess
 import time
-import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -23,101 +19,20 @@ from lora_profiles import (DEFAULT_AIR_RATE, DEFAULT_CHANNEL, DEFAULT_CONFIG_BAU
                            DEFAULT_DATA_BAUD, Ewm220Config, ewm220_read_all,
                            ewm220_write_all)
 
-BOOT_SIZE = 0x4000
-APP_ADDRESS = 0x4000
-META_ADDRESS = 0x1F800
-FLASH_SIZE = 0x20000
-APP_FLASH_ADDRESS = 0x08004000
-META_FLASH_ADDRESS = 0x0801F800
-META_MAGIC = 0x31505041
-META_COMMIT = 0xA55AA55A
+APP_FLASH_ADDRESS = 0x08000000
+APP_MAX_SIZE = 128 * 1024
 
 
 def validate_app(app: bytes) -> None:
-    """检查独立 App BIN 的长度、栈顶和复位向量是否匹配分区。"""
-    if not app or len(app) > META_ADDRESS - APP_ADDRESS:
-        raise ValueError("App BIN 超出 110KB 分区")
-    if len(app) < 8:
-        raise ValueError("App BIN 缺少向量表")
+    """检查普通 App BIN 的长度、栈顶和复位向量是否位于内部 Flash。"""
+    if not 8 <= len(app) <= APP_MAX_SIZE:
+        raise ValueError("App BIN 必须包含向量表且不超过 128KB")
     stack, reset = struct.unpack_from("<II", app, 0)
-    if not 0x20000000 <= stack <= 0x20007FE0 or stack % 8:
+    if not 0x20000000 <= stack <= 0x20008000 or stack % 8:
         raise ValueError("App 初始栈地址错误")
-    if not APP_FLASH_ADDRESS <= (reset & ~1) < META_FLASH_ADDRESS:
-        raise ValueError("App 复位入口不在 App 分区")
-
-
-def make_image(boot_path: Path, app_path: Path, output: Path, version: int,
-               full_elf: Path | None = None, objcopy: Path | None = None) -> None:
-    """生成固定 128 KB 整片镜像，并在末页写入 App 的版本及 CRC32。"""
-    boot = boot_path.read_bytes()
-    app = app_path.read_bytes()
-    if len(boot) > BOOT_SIZE:
-        raise ValueError("Bootloader 超过 16KB")
-    validate_app(app)
-
-    image = bytearray(b"\xFF" * FLASH_SIZE)
-    image[:len(boot)] = boot
-    image[APP_ADDRESS:APP_ADDRESS + len(app)] = app
-    crc = zlib.crc32(app) & 0xFFFFFFFF
-    metadata = struct.pack("<6I", META_MAGIC, len(app), crc, version,
-                           META_COMMIT, 0)
-    image[META_ADDRESS:META_ADDRESS + len(metadata)] = metadata
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(image)
-    print(f"生成 {output}，App 大小={len(app)}，CRC32=0x{crc:08X}")
-    if full_elf is not None and objcopy is not None:
-        make_full_elf(output, full_elf, objcopy)
-
-
-def verify_image(path: Path) -> None:
-    """复核整片镜像元数据及 App CRC32，避免烧录不一致内容。"""
-    image = path.read_bytes()
-    if len(image) != FLASH_SIZE:
-        raise ValueError(f"整片镜像长度错误：{len(image)}")
-    magic, size, expected_crc, version, commit, _ = struct.unpack_from(
-        "<6I", image, META_ADDRESS)
-    app = image[APP_ADDRESS:APP_ADDRESS + size]
-    validate_app(app)
-    actual_crc = zlib.crc32(app) & 0xFFFFFFFF
-    if magic != META_MAGIC or commit != META_COMMIT:
-        raise ValueError("元数据 magic/commit 错误")
-    if actual_crc != expected_crc:
-        raise ValueError(f"App CRC 错误：0x{actual_crc:08X} != 0x{expected_crc:08X}")
-    print(f"镜像有效：版本={version}，App 大小={size}，CRC32=0x{actual_crc:08X}")
-
-
-def make_app_swd(image_path: Path, output: Path) -> None:
-    """从已校验的整片镜像提取 App 和末页元数据，供 SWD 单独烧录。"""
-    verify_image(image_path)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(image_path.read_bytes()[APP_ADDRESS:])
-
-
-def verify_app_swd(path: Path) -> None:
-    """确认 App-SWD 镜像包含与 App 匹配的末页元数据。"""
-    image = path.read_bytes()
-    if len(image) != FLASH_SIZE - APP_ADDRESS:
-        raise ValueError("App-SWD 镜像长度错误")
-    verify_image_bytes = b"\xFF" * BOOT_SIZE + image
-    magic, size, expected_crc, _, commit, _ = struct.unpack_from(
-        "<6I", verify_image_bytes, META_ADDRESS)
-    app = verify_image_bytes[APP_ADDRESS:APP_ADDRESS + size]
-    validate_app(app)
-    if magic != META_MAGIC or commit != META_COMMIT or zlib.crc32(app) & 0xFFFFFFFF != expected_crc:
-        raise ValueError("App-SWD 元数据或 CRC 错误")
-
-
-def make_full_elf(image_path: Path, output: Path, objcopy: Path) -> None:
-    """把整片 BIN 包装成带 0x08000000 装载地址的 ELF。"""
-    if not image_path.is_file():
-        raise ValueError(f"整片 BIN 不存在：{image_path}")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([
-        str(objcopy), "-I", "binary", "-O", "elf32-littlearm", "-B", "arm",
-        "--rename-section=.data=.flash,alloc,load,readonly,data,contents",
-        "--change-addresses=0x08000000", str(image_path), str(output)
-    ], check=True)
-    print(f"生成 {output}，大小={output.stat().st_size} 字节")
+    if not APP_FLASH_ADDRESS <= (reset & ~1) < APP_FLASH_ADDRESS + APP_MAX_SIZE:
+        raise ValueError("App 复位入口不在内部 Flash")
+    print(f"固件有效：大小={len(app)} 字节，复位入口=0x{reset & ~1:08X}")
 
 
 def _open_serial(port_name: str, baud: int):
@@ -193,28 +108,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Guided Dart 工具链")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    image = sub.add_parser("make-image", help="生成首次 SWD 整片镜像")
-    image.add_argument("--boot", type=Path, required=True)
-    image.add_argument("--app", type=Path, required=True)
-    image.add_argument("--output", type=Path, required=True)
-    image.add_argument("--version", type=int, default=1)
-    image.add_argument("--full-elf", type=Path)
-    image.add_argument("--objcopy", type=Path)
-
-    verify = sub.add_parser("verify-image", help="校验整片镜像")
-    verify.add_argument("image", type=Path)
-
-    app_swd = sub.add_parser("make-app-swd", help="提取带元数据的 App-SWD 镜像")
-    app_swd.add_argument("image", type=Path)
-    app_swd.add_argument("output", type=Path)
-
-    verify_app = sub.add_parser("verify-app-swd", help="校验 App-SWD 镜像")
+    verify_app = sub.add_parser("verify-app", help="校验普通烧录的 App BIN")
     verify_app.add_argument("image", type=Path)
-
-    full_elf = sub.add_parser("make-full-elf", help="生成带 Flash 地址的整片 ELF")
-    full_elf.add_argument("image", type=Path)
-    full_elf.add_argument("output", type=Path)
-    full_elf.add_argument("--objcopy", type=Path, required=True)
 
     lora = sub.add_parser("configure-lora", help="配置电脑端 LoRa 模块")
     lora.add_argument("port")
@@ -243,16 +138,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
-    if args.command == "make-image":
-        make_image(args.boot, args.app, args.output, args.version, args.full_elf, args.objcopy)
-    elif args.command == "verify-image":
-        verify_image(args.image)
-    elif args.command == "make-app-swd":
-        make_app_swd(args.image, args.output)
-    elif args.command == "verify-app-swd":
-        verify_app_swd(args.image)
-    elif args.command == "make-full-elf":
-        make_full_elf(args.image, args.output, args.objcopy)
+    if args.command == "verify-app":
+        validate_app(args.image.read_bytes())
     elif args.command == "configure-lora":
         if args.profile == "ewm220":
             configure_ewm220(args.port, args.air_rate, args.uart_baud, args.channel)

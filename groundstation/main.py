@@ -1,11 +1,9 @@
 """@file main.py
-@brief Guided Dart 上位机界面及 LoRa OTA 调度。
-@details 同一串口承载遥测、原始 IMU 日志和固件升级；升级在后台线程中
-         按 Bootloader 的累计确认进度发送，界面线程只更新状态。
+@brief Guided Dart 上位机界面与 LoRa 消息调度。
+@details 同一串口承载遥测、原始 IMU 日志、参数和日志消息。
 @author Guided Dart 项目维护者
 @date 2026-10-07
 @version 1.0
-@note OTA 成功以新 App 回传的版本和 CRC32 为准；发送结束不等于运行成功。
 """
 
 from __future__ import annotations
@@ -32,7 +30,6 @@ from protocol import (Frame, FrameParser, MSG_ACK, MSG_CALIBRATE_GYRO, MSG_DEVIC
                       MSG_KEEPALIVE, MSG_PARAM_READ, MSG_PARAM_WRITE, MSG_SELF_TEST,
                       MSG_LOG_START, MSG_LOG_STOP, MSG_LOG_INFO, MSG_LOG_READ, MSG_LOG_DATA,
                       Telemetry, TextTelemetryParser, build_param_read, build_param_save, build_param_write,
-                      build_update_begin, build_update_data, build_update_end,
                       build_calibrate_gyro, build_device_info, build_self_test, decode_telemetry,
                       build_log_start, build_log_stop, build_log_info, build_log_read,
                       decode_imu_log_records, parse_log_info, log_diagnostics_from_csv,
@@ -40,11 +37,10 @@ from protocol import (Frame, FrameParser, MSG_ACK, MSG_CALIBRATE_GYRO, MSG_DEVIC
                       TELEMETRY_FLAG_VELOCITY_DIRECTION,
                       estimate_trajectory, estimate_inertial_trajectory,
                       estimate_continuous_trajectory,
-                      image_crc32, parse_ack, phase_name, raw_imu_log_prefix_length,
+                      parse_ack, phase_name, raw_imu_log_prefix_length,
                       trajectory_session_ranges,
                       inertial_capture_warnings, has_terminal_stationary_interval,
-                      UART_BAUDRATE, UPDATE_CHUNK_SIZE, UPDATE_INTERFRAME_DELAY_S,
-                      UPDATE_WINDOW_SIZE, estimate_relative_attitude, validate_app_image)
+                      UART_BAUDRATE, estimate_relative_attitude)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lora_profiles import (DEFAULT_AIR_RATE, DEFAULT_CHANNEL, DEFAULT_CONFIG_BAUD,
@@ -66,7 +62,6 @@ class GroundStation(tk.Tk):
         self.text_queue: queue.Queue[Telemetry] = queue.Queue()
         # 遥测和控制应答分开排队，避免主界面轮询把 ACK 取走后丢弃。
         self.control_queue: queue.Queue[Frame] = queue.Queue()
-        self.update_lock = threading.Lock()
         self.log_lock = threading.Lock()
         self.telemetry: list[Telemetry] = []
         self.trajectory_samples: list[Telemetry] = []
@@ -87,8 +82,6 @@ class GroundStation(tk.Tk):
         self.last_plot_time = 0.0
         self.port_var = tk.StringVar()
         self.status_var = tk.StringVar(value="未连接")
-        self.update_var = tk.StringVar(value="未开始升级")
-        self.update_progress_var = tk.DoubleVar(value=0.0)
         self.param_id_var = tk.StringVar(value="3")
         self.param_value_var = tk.StringVar(value="2.8")
         self.param_status_var = tk.StringVar(value="参数当前仅在本次上电有效")
@@ -127,17 +120,14 @@ class GroundStation(tk.Tk):
         self.tabs.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 8))
         self.monitor_tab = ttk.Frame(self.tabs, padding=12)
         self.diagnostic_tab = ttk.Frame(self.tabs, padding=12)
-        self.update_tab = ttk.Frame(self.tabs, padding=12)
         self.param_tab = ttk.Frame(self.tabs, padding=12)
         self.lora_tab = ttk.Frame(self.tabs, padding=12)
         self.tabs.add(self.monitor_tab, text="实时观测")
         self.tabs.add(self.diagnostic_tab, text="设备自检与采集")
-        self.tabs.add(self.update_tab, text="无线升级")
         self.tabs.add(self.param_tab, text="参数管理")
         self.tabs.add(self.lora_tab, text="LoRa 配置")
         self._build_monitor()
         self._build_diagnostics()
-        self._build_update()
         self._build_params()
         self._build_lora()
 
@@ -283,23 +273,6 @@ class GroundStation(tk.Tk):
             self.after(0, self.self_test_detail_var.set, "\n".join(details))
         except Exception as exc:
             self.after(0, self.self_test_status_var.set, f"自检失败：{exc}")
-
-    def _build_update(self) -> None:
-        ttk.Label(self.update_tab, text="点击开始后，程序会自动请求目标板进入 Bootloader 并显示当前阶段。\n"
-                                      "升级失败时 Bootloader 会保留并等待重新传输。\n"
-                                      f"本地 UART：{DEFAULT_DATA_BAUD} 8N1；两端 LoRa 空口速率必须一致。遥测预览 20 Hz，原始 IMU 本地记录 200 Hz，当前默认空口 19.2 kbps。",
-                  justify=tk.LEFT).pack(anchor="w")
-        row = ttk.Frame(self.update_tab)
-        row.pack(fill=tk.X, pady=12)
-        self.firmware_var = tk.StringVar()
-        ttk.Entry(row, textvariable=self.firmware_var, width=80).pack(side=tk.LEFT)
-        ttk.Button(row, text="选择 BIN", command=self._choose_firmware).pack(side=tk.LEFT, padx=5)
-        ttk.Button(self.update_tab, text="开始无线升级", command=self._start_update).pack(anchor="w")
-        ttk.Label(self.update_tab, textvariable=self.update_var).pack(anchor="w", pady=10)
-        self.update_progress = ttk.Progressbar(self.update_tab, orient="horizontal",
-                                               mode="determinate", maximum=100.0,
-                                               variable=self.update_progress_var, length=760)
-        self.update_progress.pack(anchor="w", fill=tk.X, pady=(0, 10))
 
     def _build_params(self) -> None:
         ttk.Label(self.param_tab, text="运行期参数（当前仍为临时值；外挂 Flash 参数保存待 LoRa 闭环后接入）",
@@ -617,8 +590,8 @@ class GroundStation(tk.Tk):
         if self.serial_port is None:
             messagebox.showwarning("链路未就绪", "请先连接 LoRa 串口。")
             return
-        if self.capture_state != "idle" or self.log_lock.locked() or self.update_lock.locked():
-            messagebox.showwarning("设备忙", "已有采集、下载或 OTA 任务正在运行。")
+        if self.capture_state != "idle" or self.log_lock.locked():
+            messagebox.showwarning("设备忙", "已有采集或下载任务正在运行。")
             return
         if not messagebox.askyesno("覆盖旧日志", "开始采集会覆盖上一段原始 IMU 日志，旧数据将无法在上位机恢复，是否继续？"):
             return
@@ -649,9 +622,6 @@ class GroundStation(tk.Tk):
             return
         if self.capture_state not in ("recording", "retry", "uncertain"):
             self.status_var.set("没有待结束的采集；请先确认开始成功，或选择恢复并下载已有日志")
-            return
-        if self.update_lock.locked():
-            self.status_var.set("OTA 正在运行，暂不能下载日志")
             return
         if self.log_lock.locked():
             self.finish_requested = True
@@ -706,7 +676,7 @@ class GroundStation(tk.Tk):
                 raise TimeoutError("开始记录命令未获确认")
             original_type, status, _ = ack
             if original_type != MSG_LOG_START or status != 0:
-                reason = {2: "主控仍运行限制飞行阶段的旧固件，请更新 App",
+                reason = {2: "主控处于不允许启动日志的飞行阶段，请重新烧录或稍后再试",
                           3: "外挂 Flash 擦写失败", 4: "采样率不支持"}.get(status, f"状态={status}")
                 self.after(0, self._capture_start_failed,
                            f"主控拒绝原始日志启动：{reason}", False)
@@ -1135,14 +1105,8 @@ class GroundStation(tk.Tk):
         self.trajectory_text.insert(tk.END, summary)
         self.trajectory_text.configure(state="disabled")
 
-    def _choose_firmware(self) -> None:
-        """选择链接到 App 分区的独立 BIN，不接受整片 Boot+App 镜像。"""
-        path = filedialog.askopenfilename(filetypes=[("Firmware BIN", "*.bin")])
-        if path:
-            self.firmware_var.set(path)
-
     def _wait_ack(self, expected_type: int, timeout: float = 10.0) -> tuple[int, int, int]:
-        """只消费指定原始消息类型的 ACK，返回状态和下一待发块号。"""
+        """只消费指定原始消息类型的 ACK，返回状态和保留字段。"""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
@@ -1165,156 +1129,6 @@ class GroundStation(tk.Tk):
             if frame.message_type == message_type:
                 return frame
         raise TimeoutError("等待设备应答超时")
-
-    def _start_update(self) -> None:
-        """检查串口及文件的基本条件，再启动不阻塞界面的升级线程。"""
-        if self.serial_port is None:
-            messagebox.showwarning("未连接", "请先连接 PC 端 LoRa 模块。")
-            return
-        path = Path(self.firmware_var.get())
-        if not path.is_file():
-            messagebox.showwarning("文件无效", "请选择有效的 App BIN 文件。")
-            return
-        if path.stat().st_size == 0 or path.stat().st_size > 110 * 1024:
-            messagebox.showwarning("文件无效", "App BIN 必须大于 0 且不超过 110 KB。")
-            return
-        if self.update_lock.locked():
-            messagebox.showwarning("升级进行中", "当前已有升级任务，请等待结束。")
-            return
-        if self.capture_state != "idle" or self.log_lock.locked():
-            messagebox.showwarning("采集进行中", "请先结束原始 IMU 记录和下载，再进行 OTA。")
-            return
-        threading.Thread(target=self._update_worker, args=(path,), daemon=True).start()
-
-    def _update_worker(self, path: Path) -> None:
-        """执行 App 唤醒、Boot 续传、安装及新 App 身份确认全过程。"""
-        if not self.update_lock.acquire(blocking=False):
-            return
-        try:
-            image = path.read_bytes()
-            validate_app_image(image)
-            image_crc = image_crc32(image)
-            # 同一 BIN 的版本字段固定，断线后再次点击升级才能命中 Flash 检查点。
-            version = image_crc
-            begin = build_update_begin(len(image), image_crc, version)
-            self._set_update_status("正在请求目标板进入 Bootloader", 0.0)
-            # App 的过渡 ACK 只表示“即将复位”，不是可写入确认。复位期间
-            # 每 800 ms 重发 BEGIN，Bootloader 在 3 秒窗口内收到任意一次即可应答。
-            ack = None
-            for attempt in range(12):
-                self.serial_port.write(begin)
-                try:
-                    candidate = self._wait_ack(0x20, 0.8)
-                except TimeoutError:
-                    self._set_update_status(f"等待 Bootloader 响应（{attempt + 1}/12）", 0.0)
-                    continue
-                if candidate[1] == 0xFE:
-                    self._set_update_status("目标板正在重启到 Bootloader", 0.0)
-                    time.sleep(0.25)
-                    continue
-                ack = candidate
-                break
-            if ack is None:
-                raise TimeoutError("Bootloader 未在重试窗口内应答 BEGIN")
-            if ack[1] != 0:
-                raise RuntimeError(f"Bootloader 拒绝升级，状态码 {ack[1]}")
-            # BEGIN ACK 的 value 是 Bootloader 最近一次持久化的 next_chunk。
-            # 从该块继续发送，前一个检查点之后的少量块会被安全重传。
-            start_chunk = ack[2]
-            total = (len(image) + UPDATE_CHUNK_SIZE - 1) // UPDATE_CHUNK_SIZE
-            self._set_update_status(
-                f"已进入 Bootloader，{('从第 ' + str(start_chunk) + ' 块续传') if start_chunk else '从第 0 块开始'}",
-                start_chunk * 100.0 / total)
-            index = start_chunk
-            retries = 0
-            ack_mode = None  # 兼容旧 Bootloader 的逐块 ACK 和新版累计 ACK。
-            while index < total:
-                target = min(total, ((index // UPDATE_WINDOW_SIZE) + 1) * UPDATE_WINDOW_SIZE)
-                if ack_mode == "legacy":
-                    target = index + 1
-                # 首块先单独探测：旧 Bootloader 会立即应答，新 Bootloader
-                # 会在第 4 块累计确认，因而无需有线升级也能兼容现有设备。
-                first_end = index + 1 if ack_mode is None else target
-                for chunk in range(index, first_end):
-                    self.serial_port.write(build_update_data(
-                        chunk, image[chunk * UPDATE_CHUNK_SIZE:(chunk + 1) * UPDATE_CHUNK_SIZE]))
-                    time.sleep(UPDATE_INTERFRAME_DELAY_S)
-                if ack_mode is None:
-                    try:
-                        candidate = self._wait_ack(0x21, 0.8)
-                    except TimeoutError:
-                        candidate = None
-                    if candidate is not None and candidate[1] == 0 and candidate[2] == index + 1:
-                        ack_mode = "legacy"
-                        index += 1
-                        retries = 0
-                        self._set_update_status(f"正在发送固件数据 {index}/{total}", index * 100.0 / total)
-                        continue
-                    ack_mode = "cumulative"
-                    for chunk in range(first_end, target):
-                        self.serial_port.write(build_update_data(
-                            chunk, image[chunk * UPDATE_CHUNK_SIZE:(chunk + 1) * UPDATE_CHUNK_SIZE]))
-                        time.sleep(UPDATE_INTERFRAME_DELAY_S)
-                deadline = time.monotonic() + 5.0
-                progress = None
-                while time.monotonic() < deadline:
-                    try:
-                        candidate = self._wait_ack(0x21, deadline - time.monotonic())
-                    except TimeoutError:
-                        break
-                    if candidate[1] == 0 and candidate[2] == target:
-                        progress = target
-                        break
-                    if candidate[1] == 2 and index <= candidate[2] <= target:
-                        progress = candidate[2]
-                        break
-                    if candidate[1] not in (0, 2):
-                        raise RuntimeError(f"数据块写入失败，状态码 {candidate[1]}")
-                if progress is None or progress == index:
-                    retries += 1
-                    if retries >= 3:
-                        raise TimeoutError(f"块 {index}～{target - 1} 未获确认")
-                    continue
-                index = progress
-                retries = 0
-                self._set_update_status(f"正在发送固件数据 {index}/{total}",
-                                        index * 100.0 / total)
-            self._set_update_status("数据已发送，正在校验和写入 App", 100.0)
-            self.serial_port.write(build_update_end())
-            ack = self._wait_ack(0x22, 30.0)
-            if ack[1] != 0:
-                raise RuntimeError(f"整包校验失败，状态码 {ack[1]}")
-            # END ACK 表示 Boot 已完成镜像提交，但复位和新 App 启动可能失败；
-            # 因此继续主动查询设备信息，只有版本和 CRC32 都匹配才显示成功。
-            self._set_update_status("镜像已提交，等待新 App 重启确认", 100.0)
-            confirmed = False
-            for attempt in range(12):
-                time.sleep(0.4)
-                self.serial_port.write(build_device_info())
-                try:
-                    frame = self._wait_frame(MSG_DEVICE_INFO, 1.3)
-                except TimeoutError:
-                    continue
-                if len(frame.payload) >= 15:
-                    actual_version = int.from_bytes(frame.payload[7:11], "little")
-                    actual_crc = int.from_bytes(frame.payload[11:15], "little")
-                    if actual_version == version and actual_crc == image_crc:
-                        confirmed = True
-                        break
-            if confirmed:
-                self._set_update_status("升级成功：新 App 已重启并确认版本/CRC", 100.0)
-            else:
-                raise TimeoutError("镜像已提交，但未收到匹配版本/CRC 的新 App 确认")
-        except Exception as exc:
-            self._set_update_status(f"升级失败：{exc}", self.update_progress_var.get())
-        finally:
-            self.update_lock.release()
-
-    def _set_update_status(self, message: str, progress: float | None = None) -> None:
-        """跨线程提交界面文字与百分比，防止工作线程直接操作 Tk 控件。"""
-        self.after(0, self.update_var.set, message)
-        if progress is not None:
-            self.after(0, self.update_progress_var.set, max(0.0, min(100.0, progress)))
 
 
 if __name__ == "__main__":

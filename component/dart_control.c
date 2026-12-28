@@ -164,19 +164,19 @@ dart_status_t dart_control_init(void)
     vision_link_init();
     imu_init();
     if (!imu_is_available()) {
-        /* 传感器故障时保持控制输出停用，但保留 LoRa 遥测和升级服务。 */
+        /* 传感器故障时保持控制输出停用，但保留 LoRa 遥测和参数服务。 */
         ready = false;
         status = DART_ERR_IMU_READ;
         return status;
     }
     /* 优先恢复外挂 Flash 中的一次性校准结果；没有记录时等待上位机指令。 */
     (void)imu_calibration_load();
-    /* 不在上电路径同步执行陀螺校准，避免阻塞 LoRa 收发和 OTA 服务。 */
+    /* 不在上电路径同步执行陀螺校准，避免阻塞 LoRa 收发服务。 */
     ahrs_init(&ahrs, DART_AHRS_KP_GROUND, DART_AHRS_KI_GROUND,
               DART_CONTROL_DT);
     ballistic_estimator_init(&ballistic_estimator);
 
-    /* 不在启动路径阻塞 300ms 预热，避免阻塞 LoRa 遥测与 OTA 服务；
+    /* 不在启动路径阻塞 300ms 预热，避免阻塞 LoRa 遥测服务；
      * 待发射阶段在 process 持续刷新姿态基准，进入 LAUNCH 后冻结。 */
     rate_control_init(&rate_controller, DART_CONTROL_DT,
                       DART_RATE_KP_P, DART_RATE_KP_Q, DART_RATE_KP_R,

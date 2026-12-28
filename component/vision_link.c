@@ -1,5 +1,5 @@
 #include "vision_link.h"
-#include "lora_update.h"
+#include "lora_service.h"
 #include "usart.h"
 #include "main.h"
 #include <string.h>
@@ -185,7 +185,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t size)
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
   if (huart->Instance == USART1) {
-    lora_update_uart_error();
+    lora_service_uart_error();
     return;
   }
   if (huart->Instance != USART2) return;

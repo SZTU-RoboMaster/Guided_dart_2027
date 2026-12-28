@@ -51,7 +51,7 @@ endif ()
 
 include_directories(Core/Inc USB_Device/App USB_Device/Target Drivers/STM32G4xx_HAL_Driver/Inc Drivers/STM32G4xx_HAL_Driver/Inc/Legacy Middlewares/ST/STM32_USB_Device_Library/Core/Inc Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc Drivers/CMSIS/Device/ST/STM32G4xx/Include Drivers/CMSIS/Include component)
 
-add_definitions(-DDEBUG -DUSE_HAL_DRIVER -DSTM32G431xx -DUSER_VECT_TAB_ADDRESS)
+add_definitions(-DDEBUG -DUSE_HAL_DRIVER -DSTM32G431xx)
 
 file(GLOB_RECURSE SOURCES "USB_Device/*.*" "Core/*.*" "Middlewares/*.*" "Drivers/*.*")
 
@@ -94,8 +94,8 @@ set(COMPONENT_SOURCES
         component/component.h
         component/lora_protocol.c
         component/lora_protocol.h
-        component/lora_update.c
-        component/lora_update.h
+        component/lora_service.c
+        component/lora_service.h
         component/lora_telemetry.c
         component/lora_telemetry.h
         component/lora_param.c

@@ -6,7 +6,7 @@
 
 #include "dart_data.h"
 
-/* 原始 IMU 日志固定写入外挂 Flash 的独立区域，不与 OTA 槽位重叠。 */
+/* 原始 IMU 日志固定写入外挂 Flash 的独立区域。 */
 #define IMU_LOG_RECORD_SIZE 64U
 #define IMU_LOG_SAMPLE_RATE_HZ 200U
 
