@@ -47,8 +47,25 @@
 #define DART_GUIDANCE_GYRO_SYNC_DELAY_S         0.020f
 
 #define DART_RL_RESIDUAL_ENABLE                 1
-/* 1=在GUIDE/COAST闭环阶段叠加基地24.09m专攻PPO残差策略(rl_guidance_policy.c)；0=纯经典制导。 */
-#define DART_RL_RESIDUAL_SCALE                  1.0f /* 首飞保守验证可先设 0.5f */
+/* 1=叠加原16维PPO残差(rl_guidance_policy.c)；0=关闭。 */
+#define DART_RL_RESIDUAL_SCALE                  1.0f /* 新旧残差共用；首飞保守验证可先设 0.5f */
+
+/* ── 本次GPU训练的代理基线+PPO残差 ──
+ * 1=GUIDE/COAST用调优纯追踪基线叠加8位量化PPO（rl_guidance_proxy_*）；
+ * 0=回退到原APN/TGO链路（DART_RL_RESIDUAL_ENABLE仍决定是否叠加旧PPO）。
+ * 新策略只在24.09 m靶距、约17.4 m/s发射速度下训练；改任务剖面须重训后再启用。 */
+#define DART_RL_PROXY_ENABLE                    1
+#define DART_RL_PROXY_RANGE_M                  24.09f
+#define DART_RL_PROXY_V_LAUNCH_MPS             17.4f
+#define DART_RL_PROXY_MAX_TIME_S               2.5f
+#define DART_RL_PROXY_CAPTURE_RANGE_M          12.5f
+#define DART_RL_PROXY_RATE_LIMIT_RAD_S         7.0f
+#define DART_RL_PROXY_LOS_RATE_LPF_S           0.04f
+#define DART_RL_PROXY_KP_Y                     5.9463596344f
+#define DART_RL_PROXY_KD_Y                     0.48038896918f
+#define DART_RL_PROXY_KP_Z                     5.9463596344f
+#define DART_RL_PROXY_KD_Z                     0.48038896918f
+#define DART_RL_PROXY_BIAS_Q                   1.19200122356f
 
 #define DART_GUIDANCE_PREDICT_HOLD_MAX_MS       350U           /* 每帧预测最长时间 (ms)，与误差上限匹配 */
 #define DART_GUIDANCE_PREDICT_MAX_STEP_MS        10U           /* 两次预测更新之间允许的最大间隔 (ms) */

@@ -14,6 +14,7 @@
 #include "lora_telemetry.h"
 #include "external_flash.h"
 #include "imu_log.h"
+#include "flight_log_dap.h"
 
 void app_runtime_init(void)
 {
@@ -22,6 +23,7 @@ void app_runtime_init(void)
     /* 外挂 Flash 只做能力探测，探测失败不影响 LoRa 和控制启动。 */
     (void)external_flash_init();
     imu_log_init();
+    flight_log_dap_init();
     lora_service_init();
     dart_control_init();
     lora_telemetry_init();
@@ -34,6 +36,7 @@ void app_runtime_process(void)
     dart_control_process();
     /* 日志写入放在主循环批处理，不阻塞 200 Hz 控制周期。 */
     imu_log_process();
+    flight_log_dap_process();
     lora_param_process();
     lora_telemetry_process();
 }

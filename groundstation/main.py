@@ -122,10 +122,13 @@ class GroundStation(tk.Tk):
         self.diagnostic_tab = ttk.Frame(self.tabs, padding=12)
         self.param_tab = ttk.Frame(self.tabs, padding=12)
         self.lora_tab = ttk.Frame(self.tabs, padding=12)
+        from dap_flight_panel import DapFlightLogPanel
+        self.dap_flight_tab = DapFlightLogPanel(self.tabs)
         self.tabs.add(self.monitor_tab, text="实时观测")
         self.tabs.add(self.diagnostic_tab, text="设备自检与采集")
         self.tabs.add(self.param_tab, text="参数管理")
         self.tabs.add(self.lora_tab, text="LoRa 配置")
+        self.tabs.add(self.dap_flight_tab, text="DAP 完整日志")
         self._build_monitor()
         self._build_diagnostics()
         self._build_params()
@@ -730,7 +733,7 @@ class GroundStation(tk.Tk):
                 raise RuntimeError(f"主控停止日志失败，状态={status}")
             self.after(0, self._set_capture_progress, 3)
             info = self._wait_log_info(expected_state=2)
-            if (info.state != 2 or info.record_size not in (32, 64)
+            if (info.state != 2 or info.record_size not in (32, 64, 128)
                     or info.data_bytes != info.record_count * info.record_size
                     or not 0 < info.data_bytes <= 8 * 1024 * 1024):
                 raise RuntimeError("主控没有返回可读取的日志")

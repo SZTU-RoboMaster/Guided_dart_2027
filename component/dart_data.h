@@ -65,6 +65,19 @@ typedef struct {
     float los_yaw_rate;          /* 补偿后的 LOS 偏航角速度 */
     float los_pitch_rate;        /* 补偿后的 LOS 俯仰角速度 */
     float vision_fps;            /* 视觉帧率（Hz） */
+    uint8_t vision_state;        /* 位0有快照、位1本周期新帧、位2帧有效、位3曾获得有效目标 */
+    int16_t vision_cx;           /* 视觉原始像素坐标 x */
+    int16_t vision_cy;           /* 视觉原始像素坐标 y */
+    int16_t vision_vx_px_s;      /* 视觉像素速度 x */
+    int16_t vision_vy_px_s;      /* 视觉像素速度 y */
+    uint16_t vision_radius_px;   /* 目标半径（像素） */
+    uint16_t vision_area_px;     /* 目标面积（像素） */
+    uint16_t vision_distance_dm; /* 视觉距离字段（分米），0 表示不可用 */
+    uint16_t vision_capture_time_ms; /* 视觉端采集时间低 16 位 */
+    uint8_t vision_frame_id;     /* 视觉端帧号 */
+    uint8_t vision_confidence;   /* 视觉置信度 0~100 */
+    uint8_t vision_flags;        /* 视觉帧原始标志 */
+    uint16_t vision_age_ms;      /* 当前快照年龄，饱和到 65535 */
 
     /* ── 加速度 (m/s²) ── */
     float ax;                    /* 机体 X 轴加速度 */
@@ -109,7 +122,13 @@ typedef struct {
     float track_pitch_rate_rad_s;
     bool ballistic_valid;
 
+    float p_cmd;                 /* 本周期送入角速度内环的滚转指令，单位 rad/s */
     float q_cmd;                 /* 本周期送入角速度内环的俯仰指令，单位 rad/s */
+    float r_cmd;                 /* 本周期送入角速度内环的偏航指令，单位 rad/s */
+    float p_cmd_base;            /* 进入 RL 残差/代理替换前的滚转基线指令 */
+    float q_cmd_base;            /* 进入 RL 残差/代理替换前的俯仰基线指令 */
+    float r_cmd_base;            /* 进入 RL 残差/代理替换前的偏航基线指令 */
+    uint8_t control_flags;       /* 位0分配饱和，位1代理策略接管，位2旧 RL 残差启用 */
 
     /* 采集诊断：原码使用芯片坐标系，其余姿态/加速度仍使用机体坐标系。 */
     int16_t raw_sensor[7];

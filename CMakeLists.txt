@@ -68,6 +68,10 @@ set(COMPONENT_SOURCES
         component/guidance.c
         component/rl_guidance_policy.h
         component/rl_guidance_policy.c
+        component/rl_guidance_proxy_policy.h
+        component/rl_guidance_proxy_policy.c
+        component/rl_guidance_proxy_adapter.h
+        component/rl_guidance_proxy_adapter.c
         component/ballistic_estimator.h
         component/ballistic_estimator.c
         component/flight_state.h
@@ -108,6 +112,8 @@ set(COMPONENT_SOURCES
         component/imu_calibration.h
         component/imu_log.c
         component/imu_log.h
+        component/flight_log_dap.c
+        component/flight_log_dap.h
 )
 
 add_executable(${PROJECT_NAME}.elf ${SOURCES} ${LINKER_SCRIPT}

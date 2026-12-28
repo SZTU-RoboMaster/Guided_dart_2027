@@ -174,6 +174,29 @@ class Telemetry:
     los_yaw: float | None = None
     los_pitch: float | None = None
     vision_fps: float | None = None
+    # 完整飞行日志 v4 的控制、视觉和辅助字段；实时遥测和旧日志保持缺省 None。
+    p_cmd: float | None = None
+    q_cmd: float | None = None
+    r_cmd: float | None = None
+    p_base_cmd: float | None = None
+    q_base_cmd: float | None = None
+    r_base_cmd: float | None = None
+    vision_state: int | None = None
+    vision_cx: int | None = None
+    vision_cy: int | None = None
+    vision_vx_px_s: int | None = None
+    vision_vy_px_s: int | None = None
+    vision_radius_px: int | None = None
+    vision_area_px: int | None = None
+    vision_distance_dm: int | None = None
+    vision_capture_time_ms: int | None = None
+    vision_frame_id: int | None = None
+    vision_confidence: int | None = None
+    vision_flags: int | None = None
+    vision_age_ms: int | None = None
+    los_yaw_rate: float | None = None
+    los_pitch_rate: float | None = None
+    control_flags: int | None = None
 
 
 def log_diagnostics_from_csv(row: dict) -> dict:
@@ -188,6 +211,14 @@ def log_diagnostics_from_csv(row: dict) -> dict:
                            or any(type(value) is not int or not -32768 <= value <= 32767 for value in raw)):
         raise ValueError("原始 IMU 字段必须包含七个 16 位整数")
     result["raw_sensor"] = tuple(raw) if raw is not None else None
+    for name in ("vision_state", "vision_cx", "vision_cy", "vision_vx_px_s",
+                 "vision_vy_px_s", "vision_radius_px", "vision_area_px",
+                 "vision_distance_dm", "vision_capture_time_ms", "vision_frame_id",
+                 "vision_confidence", "vision_flags", "vision_age_ms", "control_flags"):
+        result[name] = int(row[name]) if row.get(name) not in (None, "") else None
+    for name in ("p_cmd", "q_cmd", "r_cmd", "p_base_cmd", "q_base_cmd",
+                 "r_base_cmd", "los_yaw_rate", "los_pitch_rate"):
+        result[name] = float(row[name]) if row.get(name) not in (None, "") else None
     return result
 
 
@@ -293,8 +324,8 @@ def parse_log_info(frame: Frame) -> ImuLogInfo | None:
 
 
 def decode_imu_log_records(data: bytes, record_size: int = 32) -> list[Telemetry]:
-    """解码旧版 32 字节及新版 64 字节日志；诊断字段不作为位置观测。"""
-    if record_size not in (32, 64) or len(data) % record_size:
+    """解码 32/64 字节旧日志及 128 字节完整飞行日志；诊断字段不作为位置观测。"""
+    if record_size not in (32, 64, 128) or len(data) % record_size:
         raise ValueError("日志记录长度不支持或末条记录不完整")
     records: list[Telemetry] = []
     first_timestamp: int | None = None
@@ -322,13 +353,35 @@ def decode_imu_log_records(data: bytes, record_size: int = 32) -> list[Telemetry
             0.0, 0.0, 0.0, roll / 1000.0, pitch / 1000.0, yaw / 1000.0,
             ax / 100.0, ay / 100.0, az / 100.0, (0, 0, 0, 0), 0.0, flight_time,
             speed / 100.0, timestamp_ms))
-        if record_size == 64:
+        if record_size >= 64:
             extra = struct.unpack_from("<II7hIIH", record, 30)
             sample = records[-1]
             sample.sample_sequence, sample.sample_timestamp_ms = extra[:2]
             sample.raw_sensor = extra[2:9]
             sample.temp_c = 25.0 + extra[8] / 128.0
             sample.imu_read_failures, sample.control_overruns, sample.sample_flags = extra[9:]
+        if record_size == 128:
+            sample = records[-1]
+            (sample.p_cmd, sample.q_cmd, sample.r_cmd,
+             sample.p_base_cmd, sample.q_base_cmd, sample.r_base_cmd) = (
+                value / 1000.0 for value in struct.unpack_from("<6h", record, 62))
+            sample.servos = struct.unpack_from("<4H", record, 74)
+            (sample.vision_cx, sample.vision_cy, sample.vision_vx_px_s,
+             sample.vision_vy_px_s) = struct.unpack_from("<4h", record, 82)
+            (sample.vision_radius_px, sample.vision_area_px,
+             sample.vision_distance_dm, sample.vision_capture_time_ms) = (
+                struct.unpack_from("<4H", record, 90))
+            (sample.vision_frame_id, sample.vision_confidence,
+             sample.vision_flags, sample.vision_state) = struct.unpack_from("<4B", record, 98)
+            sample.vision_age_ms = struct.unpack_from("<H", record, 102)[0]
+            (sample.los_yaw, sample.los_pitch,
+             sample.los_yaw_rate, sample.los_pitch_rate) = (
+                value / 1000.0 for value in struct.unpack_from("<4h", record, 104))
+            tgo_cs, flight_time_cs = struct.unpack_from("<hH", record, 112)
+            sample.tgo = tgo_cs / 100.0
+            sample.flight_time = flight_time_cs / 100.0
+            sample.vision_fps, sample.control_flags = struct.unpack_from("<hB", record, 116)
+            sample.vision_fps = sample.vision_fps / 10.0
     return records
 
 

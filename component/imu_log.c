@@ -2,6 +2,7 @@
 
 #include "external_flash.h"
 #include "lora_protocol.h"
+#include "servo.h"
 #include "main.h"
 
 #include <math.h>
@@ -9,14 +10,10 @@
 #include <string.h>
 
 #define IMU_LOG_MAGIC 0x474F4C49UL
-#define IMU_LOG_VERSION 3U
-#define IMU_LOG_BASE_ADDRESS 0x080000UL
+#define IMU_LOG_VERSION 4U
 #define IMU_LOG_DATA_ADDRESS (IMU_LOG_BASE_ADDRESS + 0x1000UL)
-#ifndef IMU_LOG_REGION_SIZE
-#define IMU_LOG_REGION_SIZE 0x800000UL
-#endif
 #define IMU_LOG_SECTOR_SIZE 0x1000UL
-#define IMU_LOG_BUFFER_RECORDS 128U
+#define IMU_LOG_BUFFER_RECORDS 64U
 #define IMU_LOG_BATCH_RECORDS (256U / IMU_LOG_RECORD_SIZE)
 #define IMU_LOG_MAX_RECORDS ((IMU_LOG_REGION_SIZE - 0x1000UL) / IMU_LOG_RECORD_SIZE)
 #define IMU_LOG_SECTOR_RECORDS (IMU_LOG_SECTOR_SIZE / IMU_LOG_RECORD_SIZE)
@@ -34,7 +31,9 @@ typedef struct {
 } __attribute__((packed)) imu_log_header_t;
 
 _Static_assert(sizeof(imu_log_record_t) == IMU_LOG_RECORD_SIZE,
-               "诊断 IMU 日志记录长度必须保持 64 字节");
+               "完整飞行日志记录长度必须保持 128 字节");
+_Static_assert(offsetof(imu_log_record_t, crc16) == IMU_LOG_RECORD_SIZE - 2U,
+               "CRC16 必须是飞行日志记录的最后两个字节");
 
 #define IMU_LOG_COMMIT 0xA55AA55AUL
 
@@ -95,14 +94,15 @@ static bool write_header_finish_step(uint8_t step)
 
 static uint32_t scan_record_count(uint32_t limit, bool tagged)
 {
-    uint8_t records[8U * IMU_LOG_RECORD_SIZE];
+    /* 每次只扫描 4 条，避免扩大后的记录让启动扫描占用过多栈空间。 */
+    uint8_t records[4U * IMU_LOG_RECORD_SIZE];
     uint32_t boundary = 0U;
     uint32_t previous_tick = 0U;
     uint32_t first_invalid = limit;
     uint32_t resumed_valid = limit;
     bool previous_valid = false;
-    for (uint32_t count = 0U; count < limit; count += 8U) {
-        const uint32_t batch = limit - count < 8U ? limit - count : 8U;
+    for (uint32_t count = 0U; count < limit; count += 4U) {
+        const uint32_t batch = limit - count < 4U ? limit - count : 4U;
         if (!external_flash_read(IMU_LOG_DATA_ADDRESS + count * stored_record_size,
                                  records, batch * stored_record_size)) return 0U;
         for (uint32_t i = 0U; i < batch; ++i) {
@@ -177,10 +177,12 @@ void imu_log_init(void)
     finish_step = 0U;
 
     imu_log_header_t header;
-    if (!external_flash_read(IMU_LOG_BASE_ADDRESS, &header, sizeof(header))
-        || header.magic != IMU_LOG_MAGIC
+    if (!external_flash_read(IMU_LOG_BASE_ADDRESS, &header, sizeof(header))) return;
+    const uint16_t supported_record_size =
+        header.version <= 2U ? 32U : (header.version == 3U ? 64U : IMU_LOG_RECORD_SIZE);
+    if (header.magic != IMU_LOG_MAGIC
         || header.version < 1U || header.version > IMU_LOG_VERSION
-        || header.record_size != (header.version < 3U ? 32U : IMU_LOG_RECORD_SIZE)
+        || header.record_size != supported_record_size
         || header.sample_rate_hz != IMU_LOG_SAMPLE_RATE_HZ) return;
 
     sample_rate_hz = header.sample_rate_hz;
@@ -270,6 +272,40 @@ void imu_log_capture(const dart_data_t *data)
     record->imu_read_failures = data->imu_read_failures;
     record->control_overruns = data->control_overruns;
     record->sample_flags = data->sample_flags;
+    record->p_cmd_mrad_s = scaled_i16(data->p_cmd, 1000.0f);
+    record->q_cmd_mrad_s = scaled_i16(data->q_cmd, 1000.0f);
+    record->r_cmd_mrad_s = scaled_i16(data->r_cmd, 1000.0f);
+    record->p_base_cmd_mrad_s = scaled_i16(data->p_cmd_base, 1000.0f);
+    record->q_base_cmd_mrad_s = scaled_i16(data->q_cmd_base, 1000.0f);
+    record->r_base_cmd_mrad_s = scaled_i16(data->r_cmd_base, 1000.0f);
+    uint16_t servos[SERVO_COUNT] = {0U};
+    servo_get_pulse_us(servos);
+    for (uint32_t index = 0U; index < SERVO_COUNT; ++index) {
+        record->servo_pulse_us[index] = servos[index];
+    }
+    record->vision_cx = data->vision_cx;
+    record->vision_cy = data->vision_cy;
+    record->vision_vx_px_s = data->vision_vx_px_s;
+    record->vision_vy_px_s = data->vision_vy_px_s;
+    record->vision_radius_px = data->vision_radius_px;
+    record->vision_area_px = data->vision_area_px;
+    record->vision_distance_dm = data->vision_distance_dm;
+    record->vision_capture_time_ms = data->vision_capture_time_ms;
+    record->vision_frame_id = data->vision_frame_id;
+    record->vision_confidence = data->vision_confidence;
+    record->vision_flags = data->vision_flags;
+    record->vision_state = data->vision_state;
+    record->vision_age_ms = data->vision_age_ms;
+    record->los_yaw_mrad = scaled_i16(data->los_yaw, 1000.0f);
+    record->los_pitch_mrad = scaled_i16(data->los_pitch, 1000.0f);
+    record->los_yaw_rate_mrad_s =
+        scaled_i16(data->los_yaw_rate, 1000.0f);
+    record->los_pitch_rate_mrad_s =
+        scaled_i16(data->los_pitch_rate, 1000.0f);
+    record->tgo_cs = scaled_i16(data->tgo_s, 100.0f);
+    record->flight_time_cs = scaled_u16(data->flight_time_s, 100.0f);
+    record->vision_fps_tenths = scaled_i16(data->vision_fps, 10.0f);
+    record->control_flags = data->control_flags;
     record->crc16 = lora_protocol_crc16((const uint8_t *)record,
                                         offsetof(imu_log_record_t, crc16));
     ++buffer_count;
@@ -325,14 +361,17 @@ void imu_log_get_info(imu_log_info_t *info)
     info->state = state;
     info->sample_rate_hz = sample_rate_hz;
     info->record_size = stored_record_size;
+    info->capacity_records = stored_capacity;
     info->record_count = record_count + buffer_count > stored_capacity
                        ? stored_capacity : record_count + buffer_count;
     info->data_bytes = info->record_count * stored_record_size;
+    info->generation = session_generation;
 }
 
-bool imu_log_read(uint32_t offset, uint8_t *data, uint8_t length)
+bool imu_log_read(uint32_t offset, uint8_t *data, uint32_t length)
 {
-    if (state != IMU_LOG_READY || data == NULL || length == 0U || length > 40U) return false;
+    if (state != IMU_LOG_READY || data == NULL || length == 0U
+        || length > IMU_LOG_MAX_READ_LENGTH) return false;
     if (offset >= record_count * stored_record_size
         || length > record_count * stored_record_size - offset) return false;
     const uint32_t oldest = (write_index + stored_capacity - record_count) % stored_capacity;
