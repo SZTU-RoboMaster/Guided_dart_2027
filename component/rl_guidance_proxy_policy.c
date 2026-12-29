@@ -2,7 +2,7 @@
 #include <math.h>
 #include <stdint.h>
 
-/* 由 sim/tools/quantize_proxy.py 自动生成，请勿手改数值。
+/* 由 Guided_dart_2027_sim/tools/quantize_proxy.py 自动生成，请勿手改数值。
  * 来源：best.pt，第 18 次迭代。
  * W0/W1/W2 按输出通道保留 float scale；B0/B1/B2 保持 float。
  * 顶层不保存第二个隐藏层数组，因此推理工作区只需要 128 个 float。 */

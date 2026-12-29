@@ -40,6 +40,7 @@ typedef enum {
     FLIGHT_LOG_DAP_CMD_START = 2U,
     FLIGHT_LOG_DAP_CMD_STOP = 3U,
     FLIGHT_LOG_DAP_CMD_REFRESH = 4U,
+    FLIGHT_LOG_DAP_CMD_CLEAR = 5U,
 } flight_log_dap_command_t;
 
 typedef enum {
@@ -50,6 +51,7 @@ typedef enum {
     FLIGHT_LOG_DAP_READ_FAILED = 4U,
     FLIGHT_LOG_DAP_START_FAILED = 5U,
     FLIGHT_LOG_DAP_STOP_FAILED = 6U,
+    FLIGHT_LOG_DAP_CLEAR_FAILED = 7U,
 } flight_log_dap_status_t;
 
 static flight_log_dap_mailbox_t mailbox;
@@ -68,6 +70,8 @@ static void refresh_info(void)
     mailbox.data_bytes = info.data_bytes;
     mailbox.sample_rate_hz = info.sample_rate_hz;
     mailbox.generation = info.generation;
+    /* 清空进行中复用 value 回报已擦除扇区数，供主机显示进度。 */
+    if (info.state == IMU_LOG_CLEARING) mailbox.value = info.clear_progress_sectors;
 }
 
 void flight_log_dap_init(void)
@@ -132,6 +136,11 @@ void flight_log_dap_process(void)
         }
         break;
     case FLIGHT_LOG_DAP_CMD_REFRESH:
+        break;
+    case FLIGHT_LOG_DAP_CMD_CLEAR:
+        if (!imu_log_clear()) {
+            status = FLIGHT_LOG_DAP_CLEAR_FAILED;
+        }
         break;
     default:
         status = FLIGHT_LOG_DAP_BAD_COMMAND;

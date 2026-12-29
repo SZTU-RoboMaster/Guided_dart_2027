@@ -17,6 +17,7 @@
 #define IMU_LOG_BATCH_RECORDS (256U / IMU_LOG_RECORD_SIZE)
 #define IMU_LOG_MAX_RECORDS ((IMU_LOG_REGION_SIZE - 0x1000UL) / IMU_LOG_RECORD_SIZE)
 #define IMU_LOG_SECTOR_RECORDS (IMU_LOG_SECTOR_SIZE / IMU_LOG_RECORD_SIZE)
+#define IMU_LOG_REGION_SECTORS (IMU_LOG_REGION_SIZE / IMU_LOG_SECTOR_SIZE)
 
 typedef struct {
     uint32_t magic;
@@ -39,7 +40,7 @@ _Static_assert(offsetof(imu_log_record_t, crc16) == IMU_LOG_RECORD_SIZE - 2U,
 
 static imu_log_state_t state;
 static uint16_t sample_rate_hz;
-/* 旧日志只读，新采集始终写入 64 字节记录。 */
+/* 旧格式日志只读，新采集始终写入 128 字节记录。 */
 static uint16_t stored_record_size = IMU_LOG_RECORD_SIZE;
 static uint32_t stored_capacity = IMU_LOG_MAX_RECORDS;
 static uint32_t record_count;
@@ -51,6 +52,11 @@ static bool erase_pending;
 static bool header_pending;
 static bool sector_ready;
 static uint8_t finish_step;
+static uint32_t timestamp_anchor;
+static uint32_t timestamp_offset;
+static bool timestamp_anchor_pending;
+static uint32_t clear_next_sector;
+static uint32_t clear_progress_sectors;
 
 static int16_t scaled_i16(float value, float scale)
 {
@@ -175,6 +181,10 @@ void imu_log_init(void)
     header_pending = false;
     sector_ready = false;
     finish_step = 0U;
+    timestamp_offset = 0U;
+    timestamp_anchor_pending = false;
+    clear_next_sector = 0U;
+    clear_progress_sectors = 0U;
 
     imu_log_header_t header;
     if (!external_flash_read(IMU_LOG_BASE_ADDRESS, &header, sizeof(header))) return;
@@ -203,13 +213,25 @@ void imu_log_init(void)
         if (header.version == 1U) write_index = record_count;
     }
     if (record_count > 0U) state = IMU_LOG_READY;
+    if (record_count > 0U) {
+        /* 记下末尾时间戳；发射后续写时用它抵消重启后的毫秒计数归零。 */
+        const uint32_t last_index = (write_index + stored_capacity - 1U)
+                                  % stored_capacity;
+        uint32_t timestamp;
+        if (external_flash_read(IMU_LOG_DATA_ADDRESS + last_index * stored_record_size,
+                                &timestamp, sizeof(timestamp))) {
+            timestamp_anchor = timestamp;
+            timestamp_anchor_pending = true;
+        }
+    }
 }
 
 bool imu_log_start(uint16_t requested_rate_hz)
 {
     /* 无线 ACK 丢失后重发 START 不得再次擦除已经记录的数据。 */
     if (state == IMU_LOG_RECORDING) return requested_rate_hz == sample_rate_hz;
-    if (state == IMU_LOG_FINALIZING || requested_rate_hz != IMU_LOG_SAMPLE_RATE_HZ) return false;
+    if (state == IMU_LOG_CLEARING || state == IMU_LOG_FINALIZING
+        || requested_rate_hz != IMU_LOG_SAMPLE_RATE_HZ) return false;
     /* 上电时已探测 Flash；运行期只快速检查忙状态，故障时不能阻塞飞控。 */
     bool busy;
     if (!external_flash_get_busy(&busy) || busy) return false;
@@ -220,6 +242,34 @@ bool imu_log_start(uint16_t requested_rate_hz)
     stored_capacity = IMU_LOG_MAX_RECORDS;
     record_count = 0U;
     write_index = 0U;
+    buffer_count = 0U;
+    erase_pending = false;
+    header_pending = true;
+    sector_ready = false;
+    finish_step = 0U;
+    timestamp_offset = 0U;
+    timestamp_anchor_pending = false;
+    clear_next_sector = 0U;
+    clear_progress_sectors = 0U;
+    state = IMU_LOG_RECORDING;
+    return true;
+}
+
+bool imu_log_resume(uint16_t requested_rate_hz)
+{
+    if (state == IMU_LOG_RECORDING) return requested_rate_hz == sample_rate_hz;
+    if (state == IMU_LOG_CLEARING || state == IMU_LOG_FINALIZING
+        || requested_rate_hz != IMU_LOG_SAMPLE_RATE_HZ) return false;
+    if (state == IMU_LOG_ERROR) return false;
+    if (state != IMU_LOG_READY) return imu_log_start(requested_rate_hz);
+    if (record_count == 0U) return imu_log_start(requested_rate_hz);
+    /* 旧版记录的尺寸不同，继续追加前必须先由用户导出旧格式日志。 */
+    if (stored_record_size != IMU_LOG_RECORD_SIZE) return false;
+    bool busy;
+    if (!external_flash_get_busy(&busy) || busy) return false;
+    /* 保留旧记录、写指针和场次标记；仅重新标记文件头，掉电后仍可整段扫描恢复。 */
+    if (!external_flash_erase_sector_async(IMU_LOG_BASE_ADDRESS)) return false;
+    sample_rate_hz = requested_rate_hz;
     buffer_count = 0U;
     erase_pending = false;
     header_pending = true;
@@ -237,6 +287,32 @@ bool imu_log_stop(void)
     return true;
 }
 
+bool imu_log_clear(void)
+{
+    if (state == IMU_LOG_RECORDING || state == IMU_LOG_FINALIZING
+        || state == IMU_LOG_CLEARING) return false;
+    bool busy;
+    if (!external_flash_get_busy(&busy) || busy) return false;
+    if (!external_flash_erase_sector_async(IMU_LOG_BASE_ADDRESS)) return false;
+    sample_rate_hz = IMU_LOG_SAMPLE_RATE_HZ;
+    stored_record_size = IMU_LOG_RECORD_SIZE;
+    stored_capacity = IMU_LOG_MAX_RECORDS;
+    record_count = 0U;
+    write_index = 0U;
+    buffer_count = 0U;
+    erase_pending = false;
+    header_pending = false;
+    sector_ready = false;
+    finish_step = 0U;
+    timestamp_offset = 0U;
+    timestamp_anchor_pending = false;
+    clear_next_sector = 1U;
+    clear_progress_sectors = 0U;
+    /* 整个日志区按扇区异步擦除，主循环和 200 Hz 控制不受长时间阻塞。 */
+    state = IMU_LOG_CLEARING;
+    return true;
+}
+
 void imu_log_capture(const dart_data_t *data)
 {
     if (state != IMU_LOG_RECORDING || data == NULL) return;
@@ -247,7 +323,16 @@ void imu_log_capture(const dart_data_t *data)
     }
     imu_log_record_t *record = &buffer[buffer_count];
     memset(record, 0, sizeof(*record));
-    record->timestamp_ms = data->sample_timestamp_ms;
+    if (timestamp_anchor_pending) {
+        /* 续写时让日志时间轴保持单调，原始采样时间戳仍保留在 sample_timestamp_ms。 */
+        const uint32_t interval_ms = 1000U / sample_rate_hz;
+        if (data->sample_timestamp_ms <= timestamp_anchor) {
+            timestamp_offset = timestamp_anchor + interval_ms
+                             - data->sample_timestamp_ms;
+        }
+        timestamp_anchor_pending = false;
+    }
+    record->timestamp_ms = data->sample_timestamp_ms + timestamp_offset;
     record->ax_cms2 = scaled_i16(data->ax, 100.0f);
     record->ay_cms2 = scaled_i16(data->ay, 100.0f);
     record->az_cms2 = scaled_i16(data->az, 100.0f);
@@ -313,6 +398,26 @@ void imu_log_capture(const dart_data_t *data)
 
 void imu_log_process(void)
 {
+    if (state == IMU_LOG_CLEARING) {
+        bool busy;
+        if (!external_flash_get_busy(&busy)) {
+            state = IMU_LOG_ERROR;
+            return;
+        }
+        if (busy) return;
+        ++clear_progress_sectors;
+        if (clear_next_sector >= IMU_LOG_REGION_SECTORS) {
+            state = IMU_LOG_IDLE;
+            return;
+        }
+        if (!external_flash_erase_sector_async(
+                IMU_LOG_BASE_ADDRESS + clear_next_sector * IMU_LOG_SECTOR_SIZE)) {
+            state = IMU_LOG_ERROR;
+            return;
+        }
+        ++clear_next_sector;
+        return;
+    }
     if (state != IMU_LOG_RECORDING && state != IMU_LOG_FINALIZING) return;
     if (header_pending) {
         bool busy;
@@ -366,6 +471,7 @@ void imu_log_get_info(imu_log_info_t *info)
                        ? stored_capacity : record_count + buffer_count;
     info->data_bytes = info->record_count * stored_record_size;
     info->generation = session_generation;
+    info->clear_progress_sectors = clear_progress_sectors;
 }
 
 bool imu_log_read(uint32_t offset, uint8_t *data, uint32_t length)

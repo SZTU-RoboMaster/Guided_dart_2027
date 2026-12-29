@@ -342,6 +342,10 @@ void dart_control_process(void)
 
     flight_phase_t phase_before = flight_state.phase;
     flight_state_update(&flight_state, data.accel_mag, DART_CONTROL_DT);
+    /* 发射确认后自动续写：旧场次保留到容量写满后再覆盖最旧记录；无旧日志时新建。 */
+    if (phase_before == PHASE_ARMED && flight_state.phase == PHASE_LAUNCH) {
+        (void)imu_log_resume(IMU_LOG_SAMPLE_RATE_HZ);
+    }
     /* 地面静止时抑制零漂；飞行中的小角速度也可能是真实运动，必须保留。
      * 结束态仍允许地面观测；这不是六轴 IMU 的绝对静止或航向判定。 */
     const float gyro_mag = sqrtf(data.p * data.p + data.q * data.q + data.r * data.r);
@@ -568,6 +572,10 @@ void dart_control_process(void)
     default:
         servo_all_center();
         imu_log_capture(&data);
+        /* 进入结束态后自动停止并提交，上位机连接后可直接读取。 */
+        if (phase_before != PHASE_END) {
+            (void)imu_log_stop();
+        }
         return;
     }
 

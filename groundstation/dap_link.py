@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 from dap_flight_log import (
-    CMD_READ, CMD_REFRESH, CMD_START, CMD_STOP, FLIGHT_LOG_RECORD_SIZE,
-    MAILBOX_ABI_VERSION, MAILBOX_BYTES, MAILBOX_MAGIC, STATUS_NAMES,
+    CMD_CLEAR, CMD_READ, CMD_REFRESH, CMD_START, CMD_STOP, MAILBOX_ABI_VERSION,
+    MAILBOX_BYTES, MAILBOX_MAGIC, STATUS_NAMES,
     WINDOW_BYTES, MailboxInfo,
 )
 
@@ -221,6 +221,31 @@ class DapFlightLogLink:
         self._command(CMD_STOP, timeout_s=5.0)
         return self._refresh_until(lambda value: value.state in (0, 2, 3), timeout_s=15.0)
 
+    def clear_log(self, progress: Callable[[int, int], None] | None = None,
+                  timeout_s: float = 600.0) -> MailboxInfo:
+        """清空整个外挂 Flash 日志区，并在清空期间回报扇区进度。"""
+        info = self._command(CMD_CLEAR, timeout_s=2.0)
+        total_sectors = max(1, info.flash_region_bytes // 4096)
+        if progress is not None:
+            progress(0, total_sectors)
+        deadline = time.monotonic() + timeout_s
+        while True:
+            info = self._read_mailbox()
+            if progress is not None:
+                progress(min(info.value, total_sectors), total_sectors)
+            if info.state == 3:
+                raise DapLinkError("固件清空外挂 Flash 日志区失败（状态=3）")
+            if info.state != 5:
+                if info.state != 0 or info.record_count != 0:
+                    raise DapLinkError(f"清空结束后的状态异常：{info.summary()}")
+                if progress is not None:
+                    progress(total_sectors, total_sectors)
+                return info
+            if time.monotonic() >= deadline:
+                raise DapLinkError(
+                    f"等待外挂 Flash 清空超时（{timeout_s:.0f} 秒），当前 {info.summary()}")
+            time.sleep(0.05)
+
     def _refresh_until(self, predicate: Callable[[MailboxInfo], bool], timeout_s: float) -> MailboxInfo:
         """轮询邮箱直到满足异步提交条件。"""
         deadline = time.monotonic() + timeout_s
@@ -264,10 +289,11 @@ class DapFlightLogLink:
                 progress(offset, total)
         if len(output) != total:
             raise DapLinkError(f"日志长度不符：收到 {len(output)} 字节，期望 {total} 字节")
-        if len(output) % FLIGHT_LOG_RECORD_SIZE:
-            raise DapLinkError("日志字节数不是 128 字节的整数倍")
+        if len(output) % info.record_size:
+            raise DapLinkError(f"日志字节数不是 {info.record_size} 字节的整数倍")
         # 读取过程中若固件重启或重新记录，generation/data_bytes 会变化。
         after = self._read_mailbox()
-        if (after.generation != info.generation or after.data_bytes != info.data_bytes):
+        if (after.generation != info.generation or after.data_bytes != info.data_bytes
+                or after.record_size != info.record_size):
             raise DapLinkError("读取期间日志代次或长度发生变化，请重新连接并再次读取")
         return bytes(output), after

@@ -20,11 +20,14 @@ MAILBOX_ABI_VERSION = 1
 MAILBOX_BYTES = 96
 WINDOW_BYTES = 2048
 FLIGHT_LOG_RECORD_SIZE = 128
+# 外挂 Flash 中可能保留旧固件写入的 32/64 字节日志；新记录仍使用 128 字节。
+FLIGHT_LOG_RECORD_SIZES = (32, 64, 128)
 
 CMD_READ = 1
 CMD_START = 2
 CMD_STOP = 3
 CMD_REFRESH = 4
+CMD_CLEAR = 5
 
 STATUS_NAMES = {
     0: "成功",
@@ -34,6 +37,7 @@ STATUS_NAMES = {
     4: "读取 Flash 失败",
     5: "启动记录失败",
     6: "停止记录失败",
+    7: "清空日志区失败",
 }
 
 STATE_NAMES = {
@@ -42,6 +46,7 @@ STATE_NAMES = {
     2: "已完整提交，可读取",
     3: "记录错误",
     4: "正在提交最后一批",
+    5: "正在清空日志区",
 }
 
 
@@ -87,7 +92,7 @@ class MailboxInfo:
             raise ValueError("DAP 邮箱魔数不匹配")
         if words[1] != MAILBOX_ABI_VERSION or words[2] < MAILBOX_BYTES:
             raise ValueError("DAP 邮箱 ABI 版本或长度不匹配")
-        if words[4] < FLIGHT_LOG_RECORD_SIZE or words[5] != FLIGHT_LOG_RECORD_SIZE:
+        if words[4] < 128 or words[5] not in FLIGHT_LOG_RECORD_SIZES:
             raise ValueError("DAP 邮箱窗口或记录长度不匹配当前协议")
         return cls(bytes(raw[:MAILBOX_BYTES]), *words[:21])
 
@@ -101,7 +106,7 @@ class MailboxInfo:
     @property
     def ready(self) -> bool:
         """日志已从记录态完整提交，记录长度与字节数相互一致。"""
-        return (self.state == 2 and self.record_size == FLIGHT_LOG_RECORD_SIZE
+        return (self.state == 2 and self.record_size in FLIGHT_LOG_RECORD_SIZES
                 and self.data_bytes == self.record_count * self.record_size
                 and self.record_count > 0 and self.window_valid)
 
@@ -132,22 +137,25 @@ class MailboxInfo:
         return {name: getattr(self, name) for name in names}
 
 
-def decode_flight_log(raw: bytes, record_count: int | None = None) -> list[Telemetry]:
-    """按 v4 格式解码完完整日志，记录数量不完整或 CRC 错误时报错。"""
-    if not raw or len(raw) % FLIGHT_LOG_RECORD_SIZE:
-        raise ValueError("日志数据为空或长度不是 128 字节的整数倍")
-    if record_count is not None and len(raw) != record_count * FLIGHT_LOG_RECORD_SIZE:
+def decode_flight_log(raw: bytes, record_count: int | None = None,
+                      record_size: int = FLIGHT_LOG_RECORD_SIZE) -> list[Telemetry]:
+    """解码完整的 32/64/128 字节日志，记录数量不完整或 CRC 错误时报错。"""
+    if record_size not in FLIGHT_LOG_RECORD_SIZES:
+        raise ValueError("不支持的日志记录长度")
+    if not raw or len(raw) % record_size:
+        raise ValueError(f"日志数据为空或长度不是 {record_size} 字节的整数倍")
+    if record_count is not None and len(raw) != record_count * record_size:
         raise ValueError("日志字节数与邮箱的记录数量不一致")
-    records = decode_imu_log_records(bytes(raw), FLIGHT_LOG_RECORD_SIZE)
-    if len(records) != len(raw) // FLIGHT_LOG_RECORD_SIZE:
+    records = decode_imu_log_records(bytes(raw), record_size)
+    if len(records) != len(raw) // record_size:
         raise ValueError("日志中存在 CRC16 校验失败的记录，已拒绝导出")
     return records
 
 
 def save_flight_log(raw: bytes, info: MailboxInfo, directory: str | Path,
                     probe_description: str = "") -> dict[str, str]:
-    """把原始 128 字节记录、解析 CSV 和元数据写入默认导出目录。"""
-    records = decode_flight_log(raw, info.record_count)
+    """把原始记录、解析 CSV 和元数据写入默认导出目录。"""
+    records = decode_flight_log(raw, info.record_count, info.record_size)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")

@@ -21,7 +21,8 @@ typedef enum {
     IMU_LOG_RECORDING = 1U,
     IMU_LOG_READY = 2U,
     IMU_LOG_ERROR = 3U,
-    IMU_LOG_FINALIZING = 4U
+    IMU_LOG_FINALIZING = 4U,
+    IMU_LOG_CLEARING = 5U
 } imu_log_state_t;
 
 typedef struct {
@@ -87,11 +88,16 @@ typedef struct {
     uint32_t record_count;
     uint32_t data_bytes;
     uint16_t generation;
+    uint32_t clear_progress_sectors;
 } imu_log_info_t;
 
 void imu_log_init(void);
 bool imu_log_start(uint16_t sample_rate_hz);
+/* 在已提交日志后继续追加；没有旧日志时新建，旧格式日志则保持只读。 */
+bool imu_log_resume(uint16_t sample_rate_hz);
 bool imu_log_stop(void);
+/* 异步清空整个日志区；记录中或提交中拒绝，完成后状态回到 IDLE。 */
+bool imu_log_clear(void);
 void imu_log_capture(const dart_data_t *data);
 void imu_log_process(void);
 void imu_log_get_info(imu_log_info_t *info);

@@ -8,6 +8,9 @@
 
 目录职责和模块边界见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
+通过 CMSIS-DAP/DAPLink 读取完整飞行日志的选型、接线和操作步骤见
+[docs/DAP_FLIGHT_LOG.md](docs/DAP_FLIGHT_LOG.md)。
+
 ## 常用构建与烧录命令
 
 ```powershell

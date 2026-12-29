@@ -1,0 +1,1651 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>制导镖 · X 型尾翼舵面检查器</title>
+  <style>
+    :root {
+      --bg: #06121a;
+      --panel: rgba(12, 29, 41, 0.86);
+      --panel-deep: #0a1924;
+      --line: rgba(148, 194, 213, 0.15);
+      --line-strong: rgba(148, 194, 213, 0.27);
+      --text: #eaf4f7;
+      --muted: #8fa9b8;
+      --soft: #b9ccd6;
+      --cyan: #65e6d0;
+      --amber: #ffb45e;
+      --danger: #ff7c85;
+      --mono: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+      --sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      background: var(--bg);
+    }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      padding: clamp(18px, 2.2vw, 32px) clamp(14px, 3vw, 46px) 18px;
+      color: var(--text);
+      font-family: var(--sans);
+      background:
+        radial-gradient(1100px 620px at 8% -10%, rgba(32, 104, 128, 0.33), transparent 62%),
+        radial-gradient(900px 640px at 95% 110%, rgba(182, 110, 46, 0.12), transparent 64%),
+        linear-gradient(135deg, #06111a 0%, #091a25 50%, #06121a 100%);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button,
+    input {
+      font: inherit;
+    }
+
+    button {
+      color: inherit;
+    }
+
+    button:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--cyan);
+      outline-offset: 3px;
+    }
+
+    .app {
+      width: min(1460px, 100%);
+      min-height: calc(100vh - clamp(36px, 4.4vw, 64px) - 18px);
+      margin: 0 auto;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      gap: clamp(14px, 1.7vw, 22px);
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 22px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 48px;
+      height: 48px;
+      flex: 0 0 48px;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(101, 230, 208, 0.35);
+      border-radius: 15px;
+      background: linear-gradient(145deg, rgba(101, 230, 208, 0.16), rgba(101, 230, 208, 0.03));
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+    }
+
+    .brand-mark svg {
+      width: 31px;
+      height: 31px;
+      overflow: visible;
+    }
+
+    .eyebrow {
+      margin: 0;
+      color: var(--cyan);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.17em;
+      text-transform: uppercase;
+      line-height: 1.25;
+    }
+
+    h1 {
+      margin: 5px 0 0;
+      font-size: clamp(24px, 2.4vw, 36px);
+      font-weight: 650;
+      letter-spacing: -0.035em;
+      line-height: 1.12;
+    }
+
+    .top-pills {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--soft);
+      background: rgba(8, 23, 34, 0.64);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .pill::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 10px rgba(101, 230, 208, 0.75);
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(380px, 470px);
+      gap: clamp(14px, 1.6vw, 20px);
+      align-items: stretch;
+      min-height: 0;
+    }
+
+    .stage-card,
+    .control-panel {
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      box-shadow: 0 26px 80px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+    }
+
+    .stage-card {
+      position: relative;
+      min-height: 590px;
+      height: calc(100vh - 199px);
+      max-height: 860px;
+      overflow: hidden;
+      isolation: isolate;
+      background:
+        radial-gradient(circle at 50% 55%, rgba(45, 122, 141, 0.23), transparent 45%),
+        radial-gradient(circle at 50% 55%, rgba(18, 54, 73, 0.66), transparent 72%),
+        linear-gradient(155deg, #0b1e2c 0%, #091823 48%, #07131c 100%);
+    }
+
+    .stage-card::before {
+      content: "";
+      position: absolute;
+      z-index: 0;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.46;
+      background-image:
+        linear-gradient(rgba(137, 184, 202, 0.08) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(137, 184, 202, 0.08) 1px, transparent 1px);
+      background-size: 40px 40px;
+      -webkit-mask-image: radial-gradient(ellipse at 50% 54%, #000 0%, rgba(0, 0, 0, 0.72) 35%, transparent 78%);
+      mask-image: radial-gradient(ellipse at 50% 54%, #000 0%, rgba(0, 0, 0, 0.72) 35%, transparent 78%);
+    }
+
+    .stage-card::after {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(5, 17, 26, 0.68) 0%, transparent 17%, transparent 82%, rgba(5, 16, 24, 0.74) 100%);
+    }
+
+    #scene {
+      position: absolute;
+      z-index: 2;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #scene.dragging {
+      cursor: grabbing;
+    }
+
+    .stage-head {
+      position: absolute;
+      z-index: 4;
+      top: clamp(18px, 2vw, 26px);
+      left: clamp(18px, 2vw, 28px);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      flex: 0 0 8px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 0 5px rgba(101, 230, 208, 0.1), 0 0 16px rgba(101, 230, 208, 0.75);
+    }
+
+    .stage-head strong {
+      display: block;
+      margin-top: 4px;
+      font-size: clamp(15px, 1.3vw, 18px);
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    .stage-tools {
+      position: absolute;
+      z-index: 5;
+      top: clamp(18px, 2vw, 24px);
+      right: clamp(18px, 2vw, 24px);
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgba(6, 20, 29, 0.78);
+      backdrop-filter: blur(12px);
+    }
+
+    .view-btn {
+      padding: 7px 11px;
+      border: 0;
+      border-radius: 8px;
+      color: var(--muted);
+      background: transparent;
+      font-size: 12px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: color 160ms ease, background 160ms ease;
+    }
+
+    .view-btn:hover {
+      color: var(--text);
+    }
+
+    .view-btn.active {
+      color: #06151c;
+      background: var(--cyan);
+      font-weight: 650;
+    }
+
+    .stage-bottom {
+      position: absolute;
+      z-index: 4;
+      right: clamp(18px, 2vw, 28px);
+      bottom: clamp(16px, 1.8vw, 23px);
+      left: clamp(18px, 2vw, 28px);
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      pointer-events: none;
+    }
+
+    .perspective {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .perspective strong {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .perspective strong::before {
+      content: "◎";
+      color: var(--cyan);
+      font-size: 15px;
+      line-height: 1;
+    }
+
+    .perspective span {
+      padding-left: 21px;
+      color: var(--muted);
+      font-size: 11px;
+      letter-spacing: 0.02em;
+    }
+
+    .gesture-hint {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .gesture-hint span {
+      padding: 6px 9px;
+      border: 1px solid rgba(148, 194, 213, 0.17);
+      border-radius: 8px;
+      background: rgba(5, 19, 28, 0.68);
+      white-space: nowrap;
+    }
+
+    .control-panel {
+      padding: clamp(18px, 1.8vw, 25px);
+      background:
+        radial-gradient(420px 210px at 100% 0%, rgba(38, 103, 121, 0.16), transparent 76%),
+        var(--panel);
+      backdrop-filter: blur(16px);
+      align-self: stretch;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .panel-head h2 {
+      margin: 4px 0 0;
+      font-size: 22px;
+      font-weight: 640;
+      letter-spacing: -0.03em;
+    }
+
+    .summary-pill {
+      flex: 0 0 auto;
+      margin-top: 2px;
+      padding: 6px 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--muted);
+      background: rgba(7, 23, 34, 0.68);
+      font-size: 11px;
+      white-space: nowrap;
+      transition: color 180ms ease, border-color 180ms ease, background 180ms ease;
+    }
+
+    .summary-pill.moved {
+      color: var(--cyan);
+      border-color: rgba(101, 230, 208, 0.38);
+      background: rgba(101, 230, 208, 0.09);
+    }
+
+    .map-block {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .section-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.3;
+    }
+
+    .section-row strong {
+      color: var(--soft);
+      font-weight: 600;
+    }
+
+    .rear-map {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .map-cell {
+      min-height: 60px;
+      padding: 9px 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgba(7, 22, 33, 0.6);
+      transition: border-color 160ms ease, background 160ms ease;
+    }
+
+    .map-id {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--soft);
+      font-size: 12px;
+    }
+
+    .map-badge {
+      width: 25px;
+      height: 25px;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
+      color: #06131b;
+      background: var(--accent);
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 800;
+      line-height: 1;
+    }
+
+    .map-dir {
+      min-width: 30px;
+      color: var(--muted);
+      font-size: 15px;
+      font-weight: 650;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .map-cell[data-dir="up"],
+    .map-cell[data-dir="down"] {
+      border-color: var(--accent);
+      background: rgba(20, 43, 55, 0.88);
+    }
+
+    .map-cell[data-dir="up"] .map-dir,
+    .map-cell[data-dir="down"] .map-dir {
+      color: var(--accent);
+    }
+
+    .servo-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .servo-card {
+      --accent: var(--cyan);
+      min-width: 0;
+      padding: 11px 12px 10px;
+      border: 1px solid var(--line);
+      border-radius: 15px;
+      background: linear-gradient(155deg, rgba(18, 40, 54, 0.84), rgba(8, 23, 34, 0.88));
+      transition: border-color 170ms ease, background 170ms ease, transform 170ms ease;
+    }
+
+    .servo-card[data-dir="up"],
+    .servo-card[data-dir="down"] {
+      border-color: var(--accent);
+      background: linear-gradient(155deg, rgba(22, 45, 58, 0.95), rgba(9, 26, 37, 0.94));
+    }
+
+    .servo-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .servo-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .servo-badge {
+      width: 27px;
+      height: 27px;
+      flex: 0 0 27px;
+      display: grid;
+      place-items: center;
+      border-radius: 9px;
+      color: #06131b;
+      background: var(--accent);
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: 800;
+      line-height: 1;
+    }
+
+    .servo-title div {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .servo-title strong {
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 640;
+      line-height: 1.25;
+      white-space: nowrap;
+    }
+
+    .servo-title small {
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.25;
+    }
+
+    .servo-value {
+      flex: 0 0 auto;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 18px;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      letter-spacing: -0.06em;
+      line-height: 1;
+      transition: color 170ms ease;
+    }
+
+    .servo-card[data-dir="up"] .servo-value,
+    .servo-card[data-dir="down"] .servo-value {
+      color: var(--accent);
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 20px;
+      margin: 6px 0 1px;
+      padding: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 5px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(78, 112, 130, 0.55), rgba(152, 185, 199, 0.46));
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 17px;
+      height: 17px;
+      margin-top: -6px;
+      border: 3px solid var(--accent);
+      border-radius: 50%;
+      background: #eefafa;
+      box-shadow: 0 0 0 3px rgba(6, 18, 26, 0.58), 0 0 13px rgba(101, 230, 208, 0.17);
+    }
+
+    input[type="range"]::-moz-range-track {
+      height: 5px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(78, 112, 130, 0.55), rgba(152, 185, 199, 0.46));
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 13px;
+      height: 13px;
+      border: 3px solid var(--accent);
+      border-radius: 50%;
+      background: #eefafa;
+    }
+
+    .servo-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 5px;
+      min-height: 16px;
+      font-size: 10px;
+      line-height: 1.4;
+    }
+
+    .servo-rule {
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .servo-state {
+      color: var(--muted);
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .servo-card[data-dir="up"] .servo-state,
+    .servo-card[data-dir="down"] .servo-state {
+      color: var(--accent);
+    }
+
+    .quick-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 9px;
+    }
+
+    .btn {
+      min-height: 36px;
+      padding: 8px 13px;
+      border: 1px solid var(--line-strong);
+      border-radius: 10px;
+      background: rgba(13, 33, 47, 0.76);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
+    }
+
+    .btn:hover {
+      border-color: rgba(101, 230, 208, 0.58);
+      background: rgba(23, 55, 68, 0.72);
+    }
+
+    .btn:active {
+      transform: translateY(1px);
+    }
+
+    .btn.primary {
+      border-color: var(--cyan);
+      color: #06151c;
+      background: var(--cyan);
+    }
+
+    .btn.primary:hover {
+      background: #93f2e1;
+    }
+
+    .presets {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .presets-label {
+      margin-right: 2px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .preset {
+      padding: 5px 8px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: var(--soft);
+      background: rgba(8, 24, 35, 0.55);
+      font-size: 10px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 150ms ease, color 150ms ease, background 150ms ease;
+    }
+
+    .preset:hover {
+      color: var(--text);
+      border-color: var(--line-strong);
+    }
+
+    .preset.active {
+      color: var(--cyan);
+      border-color: rgba(101, 230, 208, 0.47);
+      background: rgba(101, 230, 208, 0.08);
+    }
+
+    .rule-note {
+      display: flex;
+      gap: 10px;
+      margin-top: auto;
+      padding: 10px 12px;
+      border: 1px solid rgba(255, 180, 94, 0.18);
+      border-radius: 12px;
+      background: rgba(255, 180, 94, 0.055);
+    }
+
+    .rule-note svg {
+      width: 17px;
+      height: 17px;
+      flex: 0 0 17px;
+      margin-top: 2px;
+      color: var(--amber);
+    }
+
+    .rule-note p {
+      margin: 0;
+      color: var(--soft);
+      font-size: 11px;
+      line-height: 1.65;
+    }
+
+    .rule-note strong {
+      color: var(--amber);
+      font-weight: 650;
+    }
+
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.55;
+    }
+
+    footer span:last-child {
+      color: #b0c3cd;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.01em;
+    }
+
+    noscript {
+      display: block;
+      padding: 20px;
+      color: var(--amber);
+    }
+
+    @media (max-width: 1040px) {
+      .workspace {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .stage-card {
+        height: min(68vh, 680px);
+        min-height: 500px;
+      }
+
+      .control-panel {
+        width: min(620px, 100%);
+        margin: 0 auto;
+      }
+
+      .rule-note {
+        margin-top: 0;
+      }
+    }
+
+    @media (max-width: 600px) {
+      body {
+        padding-right: 12px;
+        padding-left: 12px;
+      }
+
+      .brand-mark {
+        width: 42px;
+        height: 42px;
+        flex-basis: 42px;
+        border-radius: 13px;
+      }
+
+      .top-pills {
+        justify-content: flex-start;
+      }
+
+      .stage-head {
+        top: 17px;
+        left: 17px;
+      }
+
+      .stage-tools {
+        top: 15px;
+        right: 15px;
+      }
+
+      .view-btn {
+        padding: 6px 8px;
+        font-size: 11px;
+      }
+
+      .stage-card {
+        min-height: 520px;
+      }
+
+      .stage-head strong {
+        font-size: 14px;
+      }
+
+      .stage-head .eyebrow {
+        font-size: 8px;
+      }
+
+      .stage-bottom {
+        left: 17px;
+        right: 17px;
+        bottom: 15px;
+      }
+
+      .gesture-hint {
+        display: none;
+      }
+
+      .control-panel {
+        padding: 18px 16px;
+        border-radius: 20px;
+      }
+
+      .servo-list {
+        gap: 8px;
+      }
+
+      .servo-card {
+        padding: 10px 10px 9px;
+      }
+
+      .servo-value {
+        font-size: 16px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M16 2.5c.8 0 1.45.65 1.45 1.45v9.1l2.9-7.6a1.45 1.45 0 0 1 2.71 1.03l-3.2 8.4 5.4-5.4a1.45 1.45 0 0 1 2.05 2.05l-5.4 5.4 8.4-3.2a1.45 1.45 0 0 1 1.03 2.71l-7.6 2.9h9.1a1.45 1.45 0 0 1 0 2.9h-9.1l7.6 2.9a1.45 1.45 0 1 1-1.03 2.71l-8.4-3.2 5.4 5.4a1.45 1.45 0 0 1-2.05 2.05l-5.4-5.4 3.2 8.4a1.45 1.45 0 0 1-2.71 1.03l-2.9-7.6v9.1a1.45 1.45 0 0 1-2.9 0v-9.1l-2.9 7.6a1.45 1.45 0 0 1-2.71-1.03l3.2-8.4-5.4 5.4a1.45 1.45 0 0 1-2.05-2.05l5.4-5.4-8.4 3.2a1.45 1.45 0 0 1-1.03-2.71l7.6-2.9h-9.1a1.45 1.45 0 0 1 0-2.9h9.1l-7.6-2.9a1.45 1.45 0 1 1 1.03-2.71l8.4 3.2-5.4-5.4a1.45 1.45 0 0 1 2.05-2.05l5.4 5.4-3.2-8.4a1.45 1.45 0 0 1 2.71-1.03l2.9 7.6v-9.1C14.55 3.15 15.2 2.5 16 2.5Z" stroke="#65e6d0" stroke-width="1.05" stroke-linejoin="round"/>
+            <circle cx="16" cy="16" r="3.1" fill="#0b1d29" stroke="#65e6d0" stroke-width="1.2"/>
+          </svg>
+        </div>
+        <div>
+          <p class="eyebrow">GUIDED DART · V4.0 / CONTROL SURFACE INSPECTOR</p>
+          <h1>制导镖尾翼舵面检查器</h1>
+        </div>
+      </div>
+      <div class="top-pills" aria-label="查看方式">
+        <span class="pill">从镖尾看向机头</span>
+        <span class="pill">PWM 1000–2000 μs</span>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="stage-card" aria-label="制导镖尾部三维示意图">
+        <div class="stage-head">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          <div>
+            <p class="eyebrow">TAIL END · LIVE 3D MODEL</p>
+            <strong>四片舵面，实时看方向</strong>
+          </div>
+        </div>
+
+        <div class="stage-tools" role="group" aria-label="切换观察视角">
+          <button class="view-btn active" type="button" data-view="rear">正后视</button>
+          <button class="view-btn" type="button" data-view="quarter">斜后视</button>
+          <button class="view-btn" type="button" data-view="side">侧后视</button>
+        </div>
+
+        <canvas id="scene" aria-label="从正后方观察的制导镖尾部四片 X 型舵面。拖动可旋转，滚轮可缩放。"></canvas>
+
+        <div class="stage-bottom">
+          <div class="perspective">
+            <strong id="cameraLabel">观察点：镖尾正后方</strong>
+            <span id="cameraHint">机头在屏幕深处，尾翼编号按后视位置摆放</span>
+          </div>
+          <div class="gesture-hint" aria-hidden="true">
+            <span>拖动 · 旋转</span>
+            <span>滚轮 · 缩放</span>
+          </div>
+        </div>
+      </section>
+
+      <aside class="control-panel" aria-label="四路舵机 PWM 控制">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">PWM CHANNELS / 4 SERVOS</p>
+            <h2>四路舵机控制</h2>
+          </div>
+          <span class="summary-pill" id="summaryPill">全部中位</span>
+        </div>
+
+        <div class="map-block">
+          <div class="section-row">
+            <strong>编号位置图</strong>
+            <span>从镖尾看 · ↑ 为舵面后缘上扬</span>
+          </div>
+          <div class="rear-map" id="rearMap" aria-label="正后视舵机位置：三号左上、四号右上、一号左下、二号右下"></div>
+        </div>
+
+        <div class="servo-list" id="servoList"></div>
+
+        <div class="quick-actions">
+          <button class="btn" id="resetBtn" type="button">全部回中位 · 1500</button>
+          <button class="btn primary" id="demoBtn" type="button">逐片演示 ↻</button>
+        </div>
+
+        <div class="presets" aria-label="快捷测试工况">
+          <span class="presets-label">一键工况</span>
+          <button class="preset" type="button" data-preset="allMinus">四路 −60</button>
+          <button class="preset" type="button" data-preset="allPlus">四路 +60</button>
+          <button class="preset" type="button" data-preset="leftMinus">仅 1 / 3 −60</button>
+          <button class="preset" type="button" data-preset="rightMinus">仅 2 / 4 −60</button>
+        </div>
+
+        <div class="rule-note">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 8.2v5.1M12 16.9v.05" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/>
+          </svg>
+          <p><strong>偏转规则</strong>　1、3 号 PWM 减少 → 舵面向下；2、4 号 PWM 减少 → 舵面向上。四路中位均为 <strong>1500 μs</strong>，PWM 增大时方向相反。</p>
+        </div>
+      </aside>
+    </main>
+
+    <footer>
+      <span>几何与偏转均为方向示意，用于核对通道、位置与舵向；尺寸和角度不代表实际机械模型。</span>
+      <span>MID = 1500 μs · RANGE = 1000–2000 μs</span>
+    </footer>
+  </div>
+
+  <noscript>此页面需要启用 JavaScript 才能显示交互式舵面模型。</noscript>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const TAU = Math.PI * 2;
+      const PWM_MIN = 1000;
+      const PWM_MAX = 2000;
+      const PWM_MID = 1500;
+      const MAX_DEFLECTION_DEG = 32;
+
+      // 世界坐标：x 指向机头、z 向上、y 指向镖体左侧。
+      // 相机位于镖尾并朝机头看时，世界 +y（镖体左侧）投影到屏幕左边，因此左侧舵面 ux 取正值。
+      // 四路舵机：从镖尾沿机头方向看，左为 1、3，右为 2、4。
+      const SERVOS = [
+        {
+          id: 1,
+          short: "左下",
+          color: "#ffbd66",
+          left: true,
+          lowDirection: -1,
+          lowText: "向下",
+          ux: 1,
+          uz: -1
+        },
+        {
+          id: 2,
+          short: "右下",
+          color: "#61d9f2",
+          left: false,
+          lowDirection: 1,
+          lowText: "向上",
+          ux: -1,
+          uz: -1
+        },
+        {
+          id: 3,
+          short: "左上",
+          color: "#ff91c3",
+          left: true,
+          lowDirection: -1,
+          lowText: "向下",
+          ux: 1,
+          uz: 1
+        },
+        {
+          id: 4,
+          short: "右上",
+          color: "#b5ee78",
+          left: false,
+          lowDirection: 1,
+          lowText: "向上",
+          ux: -1,
+          uz: 1
+        }
+      ];
+
+      const MAP_ORDER = [3, 4, 1, 2];
+
+      const PRESETS = {
+        allMinus: [1440, 1440, 1440, 1440],
+        allPlus: [1560, 1560, 1560, 1560],
+        leftMinus: [1440, 1500, 1440, 1500],
+        rightMinus: [1500, 1440, 1500, 1440]
+      };
+
+      const views = {
+        rear: {
+          yaw: 0,
+          pitch: 0.012,
+          zoom: 1.15,
+          label: "观察点：镖尾正后方",
+          hint: "机头在屏幕深处，尾翼编号按后视位置摆放"
+        },
+        quarter: {
+          yaw: 0.57,
+          pitch: 0.31,
+          zoom: 1.04,
+          label: "观察点：左后斜视",
+          hint: "从镖尾左后方看，四片舵面围绕镖体呈 X 形"
+        },
+        side: {
+          yaw: 1.13,
+          pitch: 0.2,
+          zoom: 1.02,
+          label: "观察点：左侧后方",
+          hint: "侧视更容易看清舵面后缘的上下位置"
+        }
+      };
+
+      // PWM 初值：四路都处于 1500 μs 中位。
+      const pwms = SERVOS.map(() => PWM_MID);
+      const view = { ...views.rear };
+
+      const canvas = document.getElementById("scene");
+      const ctx = canvas.getContext("2d");
+      const stage = canvas.parentElement;
+      const servoList = document.getElementById("servoList");
+      const rearMap = document.getElementById("rearMap");
+      const summaryPill = document.getElementById("summaryPill");
+      const resetBtn = document.getElementById("resetBtn");
+      const demoBtn = document.getElementById("demoBtn");
+      const cameraLabel = document.getElementById("cameraLabel");
+      const cameraHint = document.getElementById("cameraHint");
+
+      const viewButtons = Array.from(document.querySelectorAll(".view-btn"));
+      const presetButtons = Array.from(document.querySelectorAll(".preset"));
+      const sliders = [];
+      const cards = new Map();
+      const mapCells = new Map();
+      const outputs = new Map();
+      const stateLabels = new Map();
+      const size = { w: 1, h: 1, dpr: 1 };
+
+      /** 线性插值。 */
+      const lerp = (a, b, t) => a + (b - a) * t;
+      const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+      const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+      const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+      const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const cross = (a, b) => [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0]
+      ];
+      const norm = (a) => {
+        const len = Math.hypot(a[0], a[1], a[2]) || 1;
+        return [a[0] / len, a[1] / len, a[2] / len];
+      };
+      const mixPoint = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+
+      function hexToRgb(hex) {
+        const n = parseInt(hex.replace("#", ""), 16);
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      }
+
+      function rgbToCss(rgb, alpha = 1) {
+        return `rgba(${Math.round(rgb[0])}, ${Math.round(rgb[1])}, ${Math.round(rgb[2])}, ${alpha})`;
+      }
+
+      function mixHex(a, b, t) {
+        const ca = hexToRgb(a);
+        const cb = hexToRgb(b);
+        return rgbToCss([
+          lerp(ca[0], cb[0], t),
+          lerp(ca[1], cb[1], t),
+          lerp(ca[2], cb[2], t)
+        ]);
+      }
+
+      function shadeHex(hex, factor) {
+        return rgbToCss(hexToRgb(hex).map((v) => clamp(v * factor, 0, 255)));
+      }
+
+      function rgba(hex, alpha) {
+        return rgbToCss(hexToRgb(hex), alpha);
+      }
+
+      function buildControls() {
+        // 位置图按“上排 3、4；下排 1、2”的顺序生成，始终对应后视视角。
+        for (const id of MAP_ORDER) {
+          const cfg = SERVOS[id - 1];
+          const cell = document.createElement("div");
+          cell.className = "map-cell";
+          cell.dataset.servo = String(id);
+          cell.style.setProperty("--accent", cfg.color);
+          cell.innerHTML = [
+            '<div class="map-id">',
+            `  <span class="map-badge">${id}</span>`,
+            `  <span>${cfg.short}</span>`,
+            "</div>",
+            '<span class="map-dir" aria-live="polite">—</span>'
+          ].join("");
+          rearMap.appendChild(cell);
+          mapCells.set(id, cell);
+        }
+
+        for (const cfg of SERVOS) {
+          const card = document.createElement("article");
+          card.className = "servo-card";
+          card.dataset.servo = String(cfg.id);
+          card.dataset.dir = "neutral";
+          card.style.setProperty("--accent", cfg.color);
+          card.innerHTML = [
+            '<div class="servo-head">',
+            '  <div class="servo-title">',
+            `    <span class="servo-badge">${cfg.id}</span>`,
+            `    <div><strong>${cfg.id} 号舵机</strong><small>${cfg.short}</small></div>`,
+            "  </div>",
+            `  <output class="servo-value" for="pwm-${cfg.id}" id="value-${cfg.id}">1500</output>`,
+            "</div>",
+            `<input id="pwm-${cfg.id}" data-servo="${cfg.id}" type="range" min="${PWM_MIN}" max="${PWM_MAX}" step="5" value="${PWM_MID}" aria-label="${cfg.id} 号舵机 PWM 微秒值">`,
+            '<div class="servo-foot">',
+            `  <span class="servo-rule">PWM↓ → ${cfg.lowText}偏</span>`,
+            '  <span class="servo-state">中位</span>',
+            "</div>"
+          ].join("");
+          servoList.appendChild(card);
+          cards.set(cfg.id, card);
+          outputs.set(cfg.id, card.querySelector("output"));
+          stateLabels.set(cfg.id, card.querySelector(".servo-state"));
+          const slider = card.querySelector('input[type="range"]');
+          sliders.push(slider);
+          slider.addEventListener("input", () => {
+            stopDemo();
+            pwms[Number(slider.dataset.servo) - 1] = Number(slider.value);
+            refreshUI();
+          });
+        }
+      }
+
+      /** 返回舵面向上为正的角度值：1、3 号与 PWM−1500 同号，2、4 号与 PWM−1500 反号。 */
+      function servoDeflection(index) {
+        const cfg = SERVOS[index];
+        const delta = pwms[index] - PWM_MID;
+        const upRegion = cfg.lowDirection < 0 ? delta : -delta;
+        const degrees = clamp(upRegion / (PWM_MAX - PWM_MID) * MAX_DEFLECTION_DEG, -MAX_DEFLECTION_DEG, MAX_DEFLECTION_DEG);
+        return {
+          degrees,
+          direction: degrees > 0.04 ? "up" : degrees < -0.04 ? "down" : "neutral"
+        };
+      }
+
+      function findActivePreset() {
+        const current = pwms.join(",");
+        const found = Object.keys(PRESETS).find((name) => PRESETS[name].join(",") === current);
+        return found || null;
+      }
+
+      function refreshUI() {
+        let moved = 0;
+        for (let index = 0; index < SERVOS.length; index++) {
+          const cfg = SERVOS[index];
+          const def = servoDeflection(index);
+          const card = cards.get(cfg.id);
+          const cell = mapCells.get(cfg.id);
+          const value = pwms[index];
+          const stateText = def.direction === "neutral"
+            ? "中位"
+            : `${def.direction === "up" ? "↑" : "↓"} ${Math.abs(def.degrees).toFixed(1)}°`;
+          card.dataset.dir = def.direction;
+          cell.dataset.dir = def.direction;
+          card.querySelector("input").value = String(value);
+          outputs.get(cfg.id).textContent = String(value);
+          stateLabels.get(cfg.id).textContent = stateText;
+          mapCells.get(cfg.id).querySelector(".map-dir").textContent = def.direction === "neutral"
+            ? "—"
+            : `${def.direction === "up" ? "↑" : "↓"} ${cfg.short}`;
+          if (def.direction !== "neutral") moved++;
+        }
+        summaryPill.textContent = moved === 0 ? "全部中位" : `${moved} / 4 路偏转中`;
+        summaryPill.classList.toggle("moved", moved > 0);
+        const activePreset = findActivePreset();
+        for (const button of presetButtons) {
+          button.classList.toggle("active", button.dataset.preset === activePreset);
+        }
+        requestRender();
+      }
+
+      function applyView(name, fromUser = true) {
+        const next = views[name];
+        if (!next) return;
+        Object.assign(view, next);
+        for (const button of viewButtons) {
+          button.classList.toggle("active", button.dataset.view === name);
+        }
+        cameraLabel.textContent = next.label;
+        cameraHint.textContent = next.hint;
+        if (fromUser) requestRender();
+      }
+
+      function applyValues(values) {
+        stopDemo();
+        for (let i = 0; i < SERVOS.length; i++) pwms[i] = clamp(values[i], PWM_MIN, PWM_MAX);
+        refreshUI();
+      }
+
+      resetBtn.addEventListener("click", () => applyValues([PWM_MID, PWM_MID, PWM_MID, PWM_MID]));
+      for (const button of presetButtons) {
+        button.addEventListener("click", () => applyValues(PRESETS[button.dataset.preset]));
+      }
+      for (const button of viewButtons) {
+        button.addEventListener("click", () => applyView(button.dataset.view));
+      }
+
+      let demoTimer = null;
+      let demoIndex = 0;
+
+      function stopDemo() {
+        if (demoTimer !== null) {
+          window.clearInterval(demoTimer);
+          demoTimer = null;
+        }
+        demoBtn.textContent = "逐片演示 ↻";
+      }
+
+      demoBtn.addEventListener("click", () => {
+        if (demoTimer !== null) {
+          stopDemo();
+          return;
+        }
+        demoIndex = 0;
+        pwms.fill(PWM_MID);
+        pwms[0] = 1320;
+        refreshUI();
+        demoBtn.textContent = "停止演示 ■";
+        demoTimer = window.setInterval(() => {
+          demoIndex++;
+          if (demoIndex >= SERVOS.length) {
+            demoIndex = 0;
+          }
+          pwms.fill(PWM_MID);
+          pwms[demoIndex] = 1320;
+          refreshUI();
+        }, 1500);
+      });
+
+      // ------ 此处以下为仅使用 Canvas 2D 的轻量三维示意，不依赖外部库或网络 ------
+
+      const LIGHT = norm([-0.42, 0.62, 0.74]);
+      const TARGET_X = 0.45;
+      const CAMERA_DISTANCE = 11.2;
+      const CAMERA_TARGET = [TARGET_X, 0, -0.05];
+      const BODY_SEGMENTS = 24;
+      const FIN_SHIFT = 1.08;
+
+      const BODY_RINGS = [
+        { x: -1.84, r: 0.63, color: "#405d72" },
+        { x: -1.72, r: 0.655, color: "#f3a94f" },
+        { x: -1.59, r: 0.64, color: "#4b687d" },
+        { x: -0.92, r: 0.65, color: "#4d6b80" },
+        { x: -0.14, r: 0.65, color: "#536f83" },
+        { x: 0.63, r: 0.635, color: "#58758a" },
+        { x: 1.25, r: 0.615, color: "#5c7b90" },
+        { x: 1.45, r: 0.6, color: "#d7e4eb" },
+        { x: 1.86, r: 0.535, color: "#cbdbe3" },
+        { x: 2.28, r: 0.435, color: "#c5d7df" },
+        { x: 2.7, r: 0.31, color: "#c0d2db" },
+        { x: 3.08, r: 0.195, color: "#cddbe2" },
+        { x: 3.39, r: 0.1, color: "#d8e3e9" },
+        { x: 3.56, r: 0.022, color: "#e2eaf0" }
+      ];
+
+      // 静态镖体侧面与尾盖在每一帧都使用相同的世界坐标。
+      const bodySurfaces = buildBodySurfaces();
+
+      function buildBodySurfaces() {
+        const surfaces = [];
+        for (let ringIndex = 0; ringIndex < BODY_RINGS.length - 1; ringIndex++) {
+          const a = BODY_RINGS[ringIndex];
+          const b = BODY_RINGS[ringIndex + 1];
+          for (let j = 0; j < BODY_SEGMENTS; j++) {
+            const theta0 = j / BODY_SEGMENTS * TAU;
+            const theta1 = (j + 1) / BODY_SEGMENTS * TAU;
+            const normal = [0, Math.cos((theta0 + theta1) / 2), Math.sin((theta0 + theta1) / 2)];
+            const ambient = 0.57 + 0.53 * Math.max(0, dot(normal, LIGHT));
+            surfaces.push({
+              pts: [
+                [a.x, a.r * Math.cos(theta0), a.r * Math.sin(theta0)],
+                [b.x, b.r * Math.cos(theta0), b.r * Math.sin(theta0)],
+                [b.x, b.r * Math.cos(theta1), b.r * Math.sin(theta1)],
+                [a.x, a.r * Math.cos(theta1), a.r * Math.sin(theta1)]
+              ],
+              fill: shadeHex(a.color, ambient),
+              stroke: "rgba(4, 13, 20, 0.34)",
+              lineWidth: 0.65,
+              kind: "body"
+            });
+          }
+        }
+
+        // 从镖尾能看见的圆形尾盖、内圈和中心轮毂。
+        surfaces.push(circleSurface(-1.852, 0.635, "#1c3345", 30));
+        surfaces.push(circleSurface(-1.86, 0.535, "#2d485c", 30));
+        surfaces.push(circleSurface(-1.865, 0.35, "#3d5b70", 26));
+        surfaces.push(circleSurface(-1.868, 0.17, "#122738", 24));
+        surfaces.push(circleSurface(-1.87, 0.055, "#ffb45e", 16));
+        return surfaces;
+      }
+
+      function circleSurface(x, radius, color, segments) {
+        const pts = [];
+        for (let i = 0; i < segments; i++) {
+          const theta = i / segments * TAU;
+          pts.push([x, radius * Math.cos(theta), radius * Math.sin(theta)]);
+        }
+        return {
+          pts,
+          fill: color,
+          stroke: radius > 0.1 ? "rgba(152, 186, 201, 0.32)" : "rgba(5, 17, 27, 0.28)",
+          lineWidth: radius > 0.1 ? 1 : 0.8,
+          kind: "cap"
+        };
+      }
+
+      function finPoints(cfg, deflectionDeg) {
+        // 简化模型：舵轴沿翼根前缘，后缘绕轴上下偏转；正角度表示后缘上扬。
+        const shift = Math.sin(deflectionDeg * Math.PI / 180) * FIN_SHIFT;
+        const make = (x, r, lifted) => [
+          x,
+          cfg.ux * r,
+          cfg.uz * r + shift * lifted
+        ];
+        return {
+          rootLead: make(-1.52, 0.56, 0),
+          tipLead: make(-1.52, 2.24, 0),
+          tipTrail: make(-2.6, 1.57, 1),
+          rootTrail: make(-2.54, 0.56, 1)
+        };
+      }
+
+      function buildScene() {
+        const surfaces = bodySurfaces.slice();
+        const finInfo = [];
+
+        for (let i = 0; i < SERVOS.length; i++) {
+          const cfg = SERVOS[i];
+          const deflection = servoDeflection(i);
+          const points = finPoints(cfg, deflection.degrees);
+          const list = [points.rootLead, points.tipLead, points.tipTrail, points.rootTrail];
+          surfaces.push({
+            pts: list,
+            fill: mixHex(cfg.color, "#07141f", 0.55),
+            stroke: rgba(cfg.color, 0.94),
+            lineWidth: 1.8,
+            kind: "fin",
+            servo: cfg.id
+          });
+          finInfo.push({ cfg, deflection, points });
+        }
+
+        return { surfaces, finInfo };
+      }
+
+      function projectPoint(point, camera) {
+        const rel = sub(point, camera.position);
+        const depth = dot(rel, camera.forward);
+        return {
+          x: size.w / 2 + dot(rel, camera.right) * camera.focal / Math.max(depth, 0.01),
+          y: size.h * 0.515 - dot(rel, camera.up) * camera.focal / Math.max(depth, 0.01),
+          depth
+        };
+      }
+
+      function createCamera() {
+        const cy = Math.cos(view.yaw);
+        const sy = Math.sin(view.yaw);
+        const cp = Math.cos(view.pitch);
+        const sp = Math.sin(view.pitch);
+        const position = [
+          CAMERA_TARGET[0] - CAMERA_DISTANCE * cy * cp,
+          CAMERA_TARGET[1] + CAMERA_DISTANCE * sy * cp,
+          CAMERA_TARGET[2] + CAMERA_DISTANCE * sp
+        ];
+        const forward = norm(sub(CAMERA_TARGET, position));
+        const right = norm(cross(forward, [0, 0, 1]));
+        const up = cross(right, forward);
+        return {
+          position,
+          forward,
+          right,
+          up,
+          focal: Math.min(size.w, size.h) * 1.16 * view.zoom
+        };
+      }
+
+      function roundedRect(c, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        c.beginPath();
+        c.moveTo(x + radius, y);
+        c.lineTo(x + w - radius, y);
+        c.quadraticCurveTo(x + w, y, x + w, y + radius);
+        c.lineTo(x + w, y + h - radius);
+        c.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+        c.lineTo(x + radius, y + h);
+        c.quadraticCurveTo(x, y + h, x, y + h - radius);
+        c.lineTo(x, y + radius);
+        c.quadraticCurveTo(x, y, x + radius, y);
+        c.closePath();
+      }
+
+      function strokePolyline(context, points) {
+        context.beginPath();
+        context.moveTo(points[0].x, points[0].y);
+        for (let i = 1; i < points.length; i++) context.lineTo(points[i].x, points[i].y);
+      }
+
+      function drawArrow(from, to, color) {
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const len = Math.hypot(dx, dy);
+        if (len < 8) return;
+        const ux = dx / len;
+        const uy = dy / len;
+        const headLength = Math.min(12, len * 0.46);
+        const headWidth = 5.2;
+        const baseX = to.x - ux * headLength;
+        const baseY = to.y - uy * headLength;
+        const left = [baseX - uy * headWidth, baseY + ux * headWidth];
+        const right = [baseX + uy * headWidth, baseY - ux * headWidth];
+
+        const traceLine = () => {
+          ctx.beginPath();
+          ctx.moveTo(from.x, from.y);
+          ctx.lineTo(to.x, to.y);
+          ctx.moveTo(left[0], left[1]);
+          ctx.lineTo(to.x, to.y);
+          ctx.lineTo(right[0], right[1]);
+        };
+
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = "rgba(3, 12, 19, 0.9)";
+        ctx.lineWidth = 6.5;
+        traceLine();
+        ctx.stroke();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.5;
+        traceLine();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawFinLabel(cfg, deflection, anchor) {
+        const text = deflection.direction === "neutral"
+          ? `${cfg.id} · ${cfg.short}`
+          : `${deflection.direction === "up" ? "↑" : "↓"} ${cfg.id} · ${cfg.short}`;
+        const active = deflection.direction !== "neutral";
+        ctx.save();
+        ctx.font = '650 12px "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif';
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        const textWidth = ctx.measureText(text).width;
+        const boxW = Math.ceil(textWidth) + 24;
+        const boxH = 28;
+        const center = { x: size.w / 2, y: size.h * 0.515 };
+        const vx = anchor.x - center.x;
+        const vy = anchor.y - center.y;
+        const len = Math.hypot(vx, vy) || 1;
+        const offset = 38;
+        let x = anchor.x + vx / len * offset;
+        let y = anchor.y + vy / len * offset;
+        x = clamp(x, boxW / 2 + 8, Math.max(boxW / 2 + 8, size.w - boxW / 2 - 8));
+        y = clamp(y, 112, Math.max(112, size.h - 64));
+
+        roundedRect(ctx, x - boxW / 2, y - boxH / 2, boxW, boxH, boxH / 2);
+        if (active) {
+          ctx.fillStyle = cfg.color;
+          ctx.strokeStyle = cfg.color;
+          ctx.fill();
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = "#06131b";
+        } else {
+          ctx.fillStyle = "rgba(6, 20, 30, 0.86)";
+          ctx.strokeStyle = rgba(cfg.color, 0.74);
+          ctx.fill();
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+          ctx.fillStyle = cfg.color;
+        }
+        ctx.fillText(text, x, y + 0.3);
+        ctx.restore();
+      }
+
+      function render() {
+        if (size.w < 2 || size.h < 2) return;
+        ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+        ctx.clearRect(0, 0, size.w, size.h);
+
+        const camera = createCamera();
+        const scene = buildScene();
+        const drawables = [];
+        for (const surface of scene.surfaces) {
+          const projected = surface.pts.map((p) => projectPoint(p, camera));
+          const depthSum = projected.reduce((sum, p) => sum + p.depth, 0);
+          drawables.push({ surface, projected, depth: depthSum / projected.length });
+        }
+
+        // 画家算法：从远到近描画，不依赖 WebGL 或任何外部资源。
+        drawables.sort((a, b) => b.depth - a.depth);
+        for (const item of drawables) {
+          const points = item.projected;
+          if (!points.length) continue;
+          ctx.beginPath();
+          ctx.moveTo(points[0].x, points[0].y);
+          for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+          ctx.closePath();
+          ctx.fillStyle = item.surface.fill;
+          ctx.fill();
+          if (item.surface.stroke) {
+            ctx.strokeStyle = item.surface.stroke;
+            ctx.lineWidth = item.surface.lineWidth || 1;
+            ctx.stroke();
+          }
+        }
+
+        // 舵面后缘、偏转箭头与编号标签画在主体之上，保证状态一眼可读。
+        for (const fin of scene.finInfo) {
+          const { cfg, deflection, points } = fin;
+          const trailRoot = projectPoint(points.rootTrail, camera);
+          const trailTip = projectPoint(points.tipTrail, camera);
+          ctx.save();
+          ctx.strokeStyle = cfg.color;
+          ctx.lineWidth = deflection.direction === "neutral" ? 2.1 : 3.1;
+          ctx.lineCap = "round";
+          ctx.shadowColor = rgba(cfg.color, deflection.direction === "neutral" ? 0.25 : 0.58);
+          ctx.shadowBlur = deflection.direction === "neutral" ? 4 : 11;
+          strokePolyline(ctx, [trailRoot, trailTip]);
+          ctx.stroke();
+          ctx.restore();
+
+          const trailMiddle = mixPoint(points.rootTrail, points.tipTrail, 0.5);
+          const sign = Math.sign(deflection.degrees);
+          if (deflection.direction !== "neutral") {
+            const start = projectPoint(add(trailMiddle, [0, 0, sign * 0.05]), camera);
+            const end = projectPoint(add(trailMiddle, [0, 0, sign * 0.63]), camera);
+            drawArrow(start, end, cfg.color);
+          }
+
+          const labelAnchor = projectPoint(mixPoint(points.tipLead, points.tipTrail, 0.76), camera);
+          drawFinLabel(cfg, deflection, labelAnchor);
+        }
+      }
+
+      let renderQueued = false;
+      function requestRender() {
+        if (renderQueued) return;
+        renderQueued = true;
+        window.requestAnimationFrame(() => {
+          renderQueued = false;
+          render();
+        });
+      }
+
+      function resizeCanvas() {
+        const rect = stage.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        size.w = Math.max(1, Math.round(rect.width));
+        size.h = Math.max(1, Math.round(rect.height));
+        size.dpr = dpr;
+        canvas.width = Math.round(size.w * dpr);
+        canvas.height = Math.round(size.h * dpr);
+        requestRender();
+      }
+
+      // 拖动旋转：极角受限，避免镜头穿到地面以下。
+      let drag = null;
+      canvas.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
+        drag = { x: event.clientX, y: event.clientY, yaw: view.yaw, pitch: view.pitch };
+        canvas.setPointerCapture(event.pointerId);
+        canvas.classList.add("dragging");
+      });
+      canvas.addEventListener("pointermove", (event) => {
+        if (!drag) return;
+        view.yaw = drag.yaw + (event.clientX - drag.x) * 0.008;
+        view.pitch = clamp(drag.pitch - (event.clientY - drag.y) * 0.006, -0.28, 1.03);
+        for (const button of viewButtons) button.classList.remove("active");
+        cameraLabel.textContent = "观察点：自由视角";
+        cameraHint.textContent = "松开鼠标后，可点击右上方视角按钮恢复标准观察位置";
+        requestRender();
+      });
+      function finishDrag(event) {
+        if (!drag) return;
+        drag = null;
+        canvas.classList.remove("dragging");
+        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      }
+      canvas.addEventListener("pointerup", finishDrag);
+      canvas.addEventListener("pointercancel", finishDrag);
+      canvas.addEventListener("wheel", (event) => {
+        event.preventDefault();
+        const factor = Math.exp(-event.deltaY * 0.0012);
+        view.zoom = clamp(view.zoom * factor, 0.72, 1.9);
+        requestRender();
+      }, { passive: false });
+
+      buildControls();
+
+      // 通过地址末尾的 #preset=...&view=... 可以直接打开某个对照状态，便于分享和复现。
+      const hashParams = new URLSearchParams(window.location.hash.slice(1));
+      const initialPreset = hashParams.get("preset");
+      const initialView = hashParams.get("view");
+      if (initialPreset && PRESETS[initialPreset]) {
+        for (let i = 0; i < pwms.length; i++) pwms[i] = PRESETS[initialPreset][i];
+      }
+      if (initialView && views[initialView]) applyView(initialView, false);
+
+      refreshUI();
+      if ("ResizeObserver" in window) {
+        new ResizeObserver(resizeCanvas).observe(stage);
+      } else {
+        window.addEventListener("resize", resizeCanvas);
+      }
+      window.addEventListener("load", resizeCanvas);
+      resizeCanvas();
+    })();
+  </script>
+</body>
+</html>

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import queue
+import sys
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -32,7 +33,13 @@ class DapFlightLogPanel(ttk.Frame):
 
     def __init__(self, parent: tk.Misc, export_dir: str | Path | None = None) -> None:
         super().__init__(parent, padding=12)
-        self.export_dir = Path(export_dir) if export_dir else Path(__file__).resolve().parent / "exports"
+        if export_dir:
+            self.export_dir = Path(export_dir)
+        elif getattr(sys, "frozen", False):
+            # 单文件 EXE 的 __file__ 位于临时解压目录，导出必须落在 EXE 同级的持久目录。
+            self.export_dir = Path(sys.executable).resolve().parent / "exports"
+        else:
+            self.export_dir = Path(__file__).resolve().parent / "exports"
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.probes: list[ProbeDescription] = []
         self.link: DapFlightLogLink | None = None
@@ -43,7 +50,10 @@ class DapFlightLogPanel(ttk.Frame):
 
         self.probe_var = tk.StringVar(value="")
         self.probe_status_var = tk.StringVar(value="点击“刷新探针”，再连接 CMSIS-DAP。")
-        self.info_var = tk.StringVar(value="尚未连接。连接只读 SRAM 邮箱，不会复位或改写目标 Flash。")
+        self.info_var = tk.StringVar(
+            value="尚未连接。连接只读 SRAM 邮箱，不会复位或改写目标 Flash；"
+                  "发射后自动记录、进入结束态后自动提交，通常只需读取日志并导出。"
+                  "清空按钮会擦除外挂 Flash 日志区，不影响陀螺校准。")
         self.read_status_var = tk.StringVar(value="等待连接。")
         self.percent_var = tk.StringVar(value="0%")
         self.progress_var = tk.DoubleVar(value=0.0)
@@ -67,8 +77,9 @@ class DapFlightLogPanel(ttk.Frame):
         controls = ttk.Frame(self)
         controls.pack(fill=tk.X, pady=4)
         self._button(controls, "读取整段日志并导出", self._read_all)
-        self._button(controls, "停止记录并提交", self._stop_log)
-        self._button(controls, "开始新记录（会覆盖）", self._start_log)
+        self._button(controls, "手动停止并提交", self._stop_log)
+        self._button(controls, "手动开始新记录（会覆盖）", self._start_log)
+        self._button(controls, "清空外挂 Flash 日志", self._clear_log)
         ttk.Label(controls, textvariable=self.read_status_var).pack(side=tk.LEFT, padx=10)
         ttk.Label(controls, textvariable=self.percent_var).pack(side=tk.RIGHT)
 
@@ -76,6 +87,10 @@ class DapFlightLogPanel(ttk.Frame):
         progress.pack(fill=tk.X, pady=(2, 6))
         ttk.Label(self, text=f"导出目录：{self.export_dir}", foreground="#555555").pack(anchor=tk.W)
         ttk.Label(self, text=f"下方只显示前 {self.PREVIEW_ROWS} 条；完整数据在自动导出的 CSV 中。").pack(anchor=tk.W, pady=(4, 2))
+        ttk.Label(self, text="正常飞行无需手动操作：发射后自动追加记录，进入结束态后自动提交；多次发射保留旧场次，容量满后覆盖最旧记录。手动按钮仅用于地面测试。",
+                  foreground="#555555", wraplength=980, justify=tk.LEFT).pack(anchor=tk.W)
+        ttk.Label(self, text="“清空外挂 Flash 日志”只擦除外挂 Flash 的日志区，不会擦除陀螺校准参数；清空期间不要发射或断电。",
+                  foreground="#555555", wraplength=980, justify=tk.LEFT).pack(anchor=tk.W)
 
         preview = ttk.Frame(self)
         preview.pack(fill=tk.BOTH, expand=True)
@@ -145,7 +160,7 @@ class DapFlightLogPanel(ttk.Frame):
                 raise DapLinkError("日志尚不可读。请先停止记录并等待提交完成；当前：" + info.summary())
             raw, after = link.read_all(
                 info, progress=lambda done, total: self.events.put(("progress", (done, total))))
-            records = decode_flight_log(raw, after.record_count)
+            records = decode_flight_log(raw, after.record_count, after.record_size)
             files = save_flight_log(raw, info, directory, description)
             return after, records, files
 
@@ -167,6 +182,31 @@ class DapFlightLogPanel(ttk.Frame):
         link = self.link
         self._start("start", link.start_log)
 
+    def _clear_log(self) -> None:
+        if self.link is None:
+            self.read_status_var.set("请先连接 DAP。")
+            return
+        if self.info is not None and self.info.state in (1, 4, 5):
+            messagebox.showinfo(
+                "暂时不能清空",
+                "日志正在记录、提交或清空中，不能清空。请先停止记录并等待提交完成。")
+            return
+        if not messagebox.askyesno(
+                "清空外挂 Flash 日志",
+                "将擦除外挂 Flash 的整个 8 MiB 日志区（最多 65504 条记录）。\n"
+                "陀螺校准等参数区不会被擦除。\n\n"
+                "清空按扇区进行，可能需要约 1～2 分钟；期间不要发射或断电。\n"
+                "如旧日志还需保留，请先读取并导出。\n\n确定清空吗？",
+                icon="warning"):
+            return
+        link = self.link
+
+        def work():
+            return link.clear_log(
+                progress=lambda done, total: self.events.put(("progress", (done, total))))
+
+        self._start("clear", work)
+
     def _start(self, kind: str, action) -> None:
         """在后台线程执行一个只通过事件队列回传结果的动作。"""
         if self.busy:
@@ -186,6 +226,10 @@ class DapFlightLogPanel(ttk.Frame):
             self.read_status_var.set("正在停止记录并等待提交…")
         elif kind == "start":
             self.read_status_var.set("正在开始新记录…")
+        elif kind == "clear":
+            self.progress_var.set(0.0)
+            self.percent_var.set("0%")
+            self.read_status_var.set("正在清空外挂 Flash 日志区…")
 
         def runner():
             try:
@@ -261,6 +305,15 @@ class DapFlightLogPanel(ttk.Frame):
             self.info = result
             self._show_info(result)
             self.read_status_var.set("已开始记录。飞行记录结束后先停止并等待提交。")
+        elif kind == "clear":
+            self.info = result
+            self._show_info(result)
+            self._show_records([])
+            self.progress_var.set(100.0)
+            self.percent_var.set("100%")
+            self.read_status_var.set("外挂 Flash 日志区已清空；陀螺校准未改动。")
+            messagebox.showinfo(
+                "清空完成", "外挂 Flash 日志区已清空，当前记录数为 0。\n陀螺校准参数未改动。")
         elif kind == "read":
             info, records, files = result
             self.info = info

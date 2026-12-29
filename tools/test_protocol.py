@@ -323,6 +323,49 @@ def main() -> None:
         3 | ((generation >> 4) << 3))
     tagged_record += struct.pack("<H", crc16(tagged_record))
     assert decode_imu_log_records(tagged_record)[0].phase == 8
+    # v4 完整日志追加控制、舵机、视觉和冲击/控制标志，字段偏移由固件结构固定。
+    full = bytearray(128)
+    struct.pack_into("<IhhhhhhhhhhhHBB", full, 0, 2000, 100, -200, -981,
+                     10, 20, 30, 40, 50, 60, 70, 80, 500, 8, 3)
+    struct.pack_into("<II7hIIH", full, 30, 10, 2000,
+                     1, -2, -32768, 4, 5, 32767, 128, 3, 2, 1)
+    struct.pack_into("<6h", full, 62, 1250, -2500, 500, 250, -500, 750)
+    struct.pack_into("<4H", full, 74, 1100, 1200, 1300, 1400)
+    struct.pack_into("<4h", full, 82, 123, -45, -321, 654)
+    struct.pack_into("<4H", full, 90, 17, 900, 125, 4321)
+    struct.pack_into("<4B", full, 98, 77, 88, 0x80, 0x0F)
+    struct.pack_into("<H", full, 102, 50)
+    struct.pack_into("<4h", full, 104, 125, -250, 500, -750)
+    struct.pack_into("<hH", full, 112, 150, 125)
+    struct.pack_into("<hB", full, 116, 205, 3)
+    struct.pack_into("<H", full, 126, crc16(full[:126]))
+    complete = decode_imu_log_records(bytes(full), 128)[0]
+    assert complete.p_cmd == 1.25 and complete.q_cmd == -2.5 and complete.r_cmd == 0.5
+    assert complete.p_base_cmd == 0.25 and complete.q_base_cmd == -0.5
+    assert complete.r_base_cmd == 0.75 and complete.control_flags == 3
+    assert complete.servos == (1100, 1200, 1300, 1400)
+    assert (complete.vision_cx, complete.vision_cy) == (123, -45)
+    assert (complete.vision_vx_px_s, complete.vision_vy_px_s) == (-321, 654)
+    assert (complete.vision_radius_px, complete.vision_area_px) == (17, 900)
+    assert (complete.vision_distance_dm, complete.vision_capture_time_ms) == (125, 4321)
+    assert (complete.vision_frame_id, complete.vision_confidence,
+            complete.vision_flags, complete.vision_state) == (77, 88, 0x80, 0x0F)
+    assert complete.vision_age_ms == 50 and complete.vision_fps == 20.5
+    assert complete.los_yaw == 0.125 and complete.los_pitch == -0.25
+    assert complete.los_yaw_rate == 0.5 and complete.los_pitch_rate == -0.75
+    assert complete.tgo == 1.5 and complete.flight_time == 1.25
+    assert complete.phase == 8 and complete.q == 0.02 and complete.speed == 5.0
+    assert decode_imu_log_records(bytes(full[:-1]) + bytes([full[-1] ^ 1]), 128) == []
+    v4_row = {name: str(getattr(complete, name)) for name in (
+        "sample_sequence", "sample_timestamp_ms", "raw_sensor", "temp_c",
+        "imu_read_failures", "control_overruns", "sample_flags", "p_cmd", "q_cmd",
+        "r_cmd", "p_base_cmd", "q_base_cmd", "r_base_cmd", "vision_state",
+        "vision_cx", "vision_cy", "vision_vx_px_s", "vision_vy_px_s",
+        "vision_radius_px", "vision_area_px", "vision_distance_dm",
+        "vision_capture_time_ms", "vision_frame_id", "vision_confidence",
+        "vision_flags", "vision_age_ms", "los_yaw_rate", "los_pitch_rate",
+        "control_flags")}
+    assert replace(complete, **log_diagnostics_from_csv(v4_row)) == complete
     assert parse_ack(decoded[0]) is None
     assert FrameParser().feed(build_calibrate_gyro())[0].message_type == 0x14
 
