@@ -7,8 +7,7 @@
 /* ── 任务剖面常量 ──
  * 本任务 (25 m 靶距 / 2 s 滞空 / 560 mm 横向机动) 的几何约束。
  * 改动靶距时必须同步重标：NEAR_TGO_S/FAR_TGO_S、两轴的 TGO 参考时间和增益上限、
- * PITCH_BIAS_RATE (其灵敏度含 t_go²)，以及 V_LAUNCH/V_TAU。
- * 详见 docs/testing/04_MISSION_PROFILE.md。 */
+ * PITCH_BIAS_RATE (其灵敏度含 t_go²)，以及 V_LAUNCH/V_TAU。 */
 #define DART_TARGET_RANGE_M             24.09f  /* RM场地蓝图: 发射口(1.726,4.230)至基地(25.593,7.500) */
 #define DART_TARGET_LATERAL_RANGE_M     0.56f   /* 目标横向移动范围 (±280 mm) */
 #define DART_MISSION_FLIGHT_TIME_S      1.90f    /* 标称滞空时间 */
@@ -250,7 +249,7 @@
  *
  * 必须用实测速度曲线重新拟合，约束 ∫₀²ᐧ⁰ V dt = DART_TARGET_RANGE_M。
  * 在实测数据出来之前不要继续试凑 V_LAUNCH —— 单改初速拟合不了曲线的
- * 形状 (τ)，两者必须一起辨识。步骤见 docs/testing/02_TEST_PROCEDURE.md 第 12 节。 */
+ * 形状 (τ)，两者必须一起辨识。 */
 #define DART_V_LAUNCH_MPS               17.4f   /* 待实测 *///18
 #define DART_V_TAU_S                    3.5f    /* 待实测 *///4
 #define DART_V_MIN_MPS                  7.5f
