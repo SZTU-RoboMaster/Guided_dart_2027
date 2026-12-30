@@ -20,6 +20,8 @@ bool external_flash_init(void);
 bool external_flash_read(uint32_t address, void *data, uint32_t length);
 /** @brief 在已擦除区域页编程；跨页数据自动拆分。 */
 bool external_flash_write(uint32_t address, const void *data, uint32_t length);
+/** @brief 发起单页（不跨 256 字节页边界）页编程后立即返回，由调用方轮询 WIP。 */
+bool external_flash_write_page_async(uint32_t address, const void *data, uint32_t length);
 /** @brief 擦除包含 address 的 4 KB 扇区；必须由调用方确认不会覆盖其他数据。 */
 bool external_flash_erase_sector(uint32_t address);
 /** @brief 发起扇区擦除后立即返回；采集期间由主循环轮询完成状态。 */

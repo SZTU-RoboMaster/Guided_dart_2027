@@ -1,7 +1,8 @@
 /**
  * @file    app_runtime.c
  * @brief   App 层启动与主循环服务编排。
- * @details 主循环优先处理 LoRa 收包，再执行飞控、日志写入及遥测。
+ * @details 主循环优先执行 200 Hz 飞控；日志写入与 DMA 遥测全程运行，
+ *          阻塞型地面服务只在非飞行阶段处理。
  * @author  Guided Dart 项目维护者
  * @date    2026-10-07
  * @version 1.0
@@ -31,12 +32,19 @@ void app_runtime_init(void)
 
 void app_runtime_process(void)
 {
-    /* 无线接收优先运行，不被周期性遥测发送占用串口。 */
-    lora_service_process();
+    /* 200 Hz 飞控周期最高优先级执行。 */
     dart_control_process();
-    /* 日志写入放在主循环批处理，不阻塞 200 Hz 控制周期。 */
+    const dart_data_t *data = dart_data_get();
+    const bool in_flight = (data != 0)
+                        && (data->phase >= PHASE_LAUNCH)
+                        && (data->phase < PHASE_END);
+    /* 飞行与地面均可运行非阻塞日志写盘和 DMA 遥测。 */
     imu_log_process();
-    flight_log_dap_process();
-    lora_param_process();
     lora_telemetry_process();
+    if (!in_flight) {
+        /* 仅在地面（IDLE / ARMED / END）处理无线调参、指令应答与 DAP 日志导出。 */
+        lora_service_process();
+        flight_log_dap_process();
+        lora_param_process();
+    }
 }

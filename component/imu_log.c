@@ -18,6 +18,8 @@
 #define IMU_LOG_MAX_RECORDS ((IMU_LOG_REGION_SIZE - 0x1000UL) / IMU_LOG_RECORD_SIZE)
 #define IMU_LOG_SECTOR_RECORDS (IMU_LOG_SECTOR_SIZE / IMU_LOG_RECORD_SIZE)
 #define IMU_LOG_REGION_SECTORS (IMU_LOG_REGION_SIZE / IMU_LOG_SECTOR_SIZE)
+#define IMU_LOG_ERASE_TIMEOUT_MS   500U
+#define IMU_LOG_PROGRAM_TIMEOUT_MS  20U
 
 typedef struct {
     uint32_t magic;
@@ -50,6 +52,8 @@ static imu_log_record_t buffer[IMU_LOG_BUFFER_RECORDS];
 static uint16_t buffer_count;
 static bool erase_pending;
 static bool header_pending;
+static bool program_pending;
+static uint32_t io_start_ms;
 static bool sector_ready;
 static uint8_t finish_step;
 static uint32_t timestamp_anchor;
@@ -79,7 +83,7 @@ static bool write_header_start(void)
         IMU_LOG_MAGIC, IMU_LOG_VERSION, IMU_LOG_RECORD_SIZE, sample_rate_hz,
         session_generation, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX
     };
-    return external_flash_write(IMU_LOG_BASE_ADDRESS, &header, sizeof(header));
+    return external_flash_write_page_async(IMU_LOG_BASE_ADDRESS, &header, sizeof(header));
 }
 
 static bool write_header_finish_step(uint8_t step)
@@ -94,8 +98,8 @@ static bool write_header_finish_step(uint8_t step)
         record_count, record_count * IMU_LOG_RECORD_SIZE, write_index, IMU_LOG_COMMIT
     };
     /* 提交标志最后写入；每轮主循环只编程一个字段，避免连续页写占用控制周期。 */
-    return step < 4U && external_flash_write(IMU_LOG_BASE_ADDRESS + offsets[step],
-                                             &values[step], sizeof(values[step]));
+    return step < 4U && external_flash_write_page_async(IMU_LOG_BASE_ADDRESS + offsets[step],
+                                                        &values[step], sizeof(values[step]));
 }
 
 static uint32_t scan_record_count(uint32_t limit, bool tagged)
@@ -148,18 +152,22 @@ static uint32_t scan_record_count(uint32_t limit, bool tagged)
 static bool flush_buffer(void)
 {
     if (buffer_count == 0U) return true;
+    const uint32_t address = IMU_LOG_DATA_ADDRESS + write_index * IMU_LOG_RECORD_SIZE;
     const uint32_t sector_room = IMU_LOG_SECTOR_RECORDS
                                - write_index % IMU_LOG_SECTOR_RECORDS;
-    const uint8_t count = buffer_count < IMU_LOG_BATCH_RECORDS && buffer_count < sector_room
-                        ? (uint8_t)buffer_count
-                        : (uint8_t)(sector_room < IMU_LOG_BATCH_RECORDS ? sector_room : IMU_LOG_BATCH_RECORDS);
-    const uint32_t address = IMU_LOG_DATA_ADDRESS + write_index * IMU_LOG_RECORD_SIZE;
-    const uint32_t length = (uint32_t)count * IMU_LOG_RECORD_SIZE;
-    if (!external_flash_write(address, buffer, length)) return false;
+    const uint32_t page_room = (256U - (address % 256U)) / IMU_LOG_RECORD_SIZE;
+    uint32_t count = buffer_count;
+    if (count > IMU_LOG_BATCH_RECORDS) count = IMU_LOG_BATCH_RECORDS;
+    if (count > sector_room) count = sector_room;
+    if (count > page_room) count = page_room;
+    const uint32_t length = count * IMU_LOG_RECORD_SIZE;
+    if (!external_flash_write_page_async(address, buffer, length)) return false;
+    program_pending = true;
+    io_start_ms = HAL_GetTick();
     record_count = record_count + count > IMU_LOG_MAX_RECORDS
                  ? IMU_LOG_MAX_RECORDS : record_count + count;
     write_index = (write_index + count) % IMU_LOG_MAX_RECORDS;
-    buffer_count -= count;
+    buffer_count -= (uint16_t)count;
     if (buffer_count > 0U) {
         memmove(buffer, buffer + count, (uint32_t)buffer_count * IMU_LOG_RECORD_SIZE);
     }
@@ -179,6 +187,8 @@ void imu_log_init(void)
     buffer_count = 0U;
     erase_pending = false;
     header_pending = false;
+    program_pending = false;
+    io_start_ms = 0U;
     sector_ready = false;
     finish_step = 0U;
     timestamp_offset = 0U;
@@ -236,6 +246,8 @@ bool imu_log_start(uint16_t requested_rate_hz)
     bool busy;
     if (!external_flash_get_busy(&busy) || busy) return false;
     if (!external_flash_erase_sector_async(IMU_LOG_BASE_ADDRESS)) return false;
+    program_pending = false;
+    io_start_ms = HAL_GetTick();
     session_generation = (uint16_t)((session_generation + 1U) & 0x01FFU);
     sample_rate_hz = requested_rate_hz;
     stored_record_size = IMU_LOG_RECORD_SIZE;
@@ -269,6 +281,8 @@ bool imu_log_resume(uint16_t requested_rate_hz)
     if (!external_flash_get_busy(&busy) || busy) return false;
     /* 保留旧记录、写指针和场次标记；仅重新标记文件头，掉电后仍可整段扫描恢复。 */
     if (!external_flash_erase_sector_async(IMU_LOG_BASE_ADDRESS)) return false;
+    program_pending = false;
+    io_start_ms = HAL_GetTick();
     sample_rate_hz = requested_rate_hz;
     buffer_count = 0U;
     erase_pending = false;
@@ -294,6 +308,8 @@ bool imu_log_clear(void)
     bool busy;
     if (!external_flash_get_busy(&busy) || busy) return false;
     if (!external_flash_erase_sector_async(IMU_LOG_BASE_ADDRESS)) return false;
+    program_pending = false;
+    io_start_ms = HAL_GetTick();
     sample_rate_hz = IMU_LOG_SAMPLE_RATE_HZ;
     stored_record_size = IMU_LOG_RECORD_SIZE;
     stored_capacity = IMU_LOG_MAX_RECORDS;
@@ -400,11 +416,11 @@ void imu_log_process(void)
 {
     if (state == IMU_LOG_CLEARING) {
         bool busy;
-        if (!external_flash_get_busy(&busy)) {
-            state = IMU_LOG_ERROR;
+        if (!external_flash_get_busy(&busy)) { state = IMU_LOG_ERROR; return; }
+        if (busy) {
+            if (HAL_GetTick() - io_start_ms > IMU_LOG_ERASE_TIMEOUT_MS) state = IMU_LOG_ERROR;
             return;
         }
-        if (busy) return;
         ++clear_progress_sectors;
         if (clear_next_sector >= IMU_LOG_REGION_SECTORS) {
             state = IMU_LOG_IDLE;
@@ -415,38 +431,65 @@ void imu_log_process(void)
             state = IMU_LOG_ERROR;
             return;
         }
+        io_start_ms = HAL_GetTick();
         ++clear_next_sector;
         return;
     }
     if (state != IMU_LOG_RECORDING && state != IMU_LOG_FINALIZING) return;
-    if (header_pending) {
+    /* 页编程进行中：只轮询 WIP，避免任何并发 SPI 操作。 */
+    if (program_pending) {
         bool busy;
-        if (!external_flash_get_busy(&busy)) {
-            state = IMU_LOG_ERROR;
+        if (!external_flash_get_busy(&busy)) { state = IMU_LOG_ERROR; return; }
+        if (busy) {
+            if (HAL_GetTick() - io_start_ms > IMU_LOG_PROGRAM_TIMEOUT_MS) state = IMU_LOG_ERROR;
             return;
         }
-        if (busy) return;
+        program_pending = false;
+        if (state == IMU_LOG_FINALIZING && finish_step >= 4U) {
+            state = IMU_LOG_READY;
+            return;
+        }
+        /*
+         * W25Q 页写时间小于 5 ms 飞控周期。确认 WIP 已结束后在本轮继续
+         * 发出下一页，不空等一个周期；每次调用仍只启动一页，吞吐可达到
+         * 400 条/秒，覆盖 200 Hz 采样并为扇区擦除留出回补余量。
+         */
+    }
+    if (header_pending) {
+        bool busy;
+        if (!external_flash_get_busy(&busy)) { state = IMU_LOG_ERROR; return; }
+        if (busy) {
+            if (HAL_GetTick() - io_start_ms > IMU_LOG_ERASE_TIMEOUT_MS) state = IMU_LOG_ERROR;
+            return;
+        }
         header_pending = false;
-        if (!write_header_start()) state = IMU_LOG_ERROR;
+        if (!write_header_start()) { state = IMU_LOG_ERROR; return; }
+        program_pending = true;
+        io_start_ms = HAL_GetTick();
         return;
     }
     if (erase_pending) {
         bool busy;
-        if (!external_flash_get_busy(&busy)) {
-            state = IMU_LOG_ERROR;
+        if (!external_flash_get_busy(&busy)) { state = IMU_LOG_ERROR; return; }
+        if (busy) {
+            if (HAL_GetTick() - io_start_ms > IMU_LOG_ERASE_TIMEOUT_MS) state = IMU_LOG_ERROR;
             return;
         }
-        if (busy) return;
         erase_pending = false;
         sector_ready = true;
+        /* 本轮只确认擦除完成，下一轮主循环再发页写，平滑单次耗时。 */
+        return;
     }
     if (buffer_count > 0U && write_index % IMU_LOG_SECTOR_RECORDS == 0U && !sector_ready) {
-        /* 扇区擦除异步进行，200 Hz 控制循环继续把样本暂存于 RAM。 */
         erase_pending = external_flash_erase_sector_async(
             IMU_LOG_DATA_ADDRESS + write_index * IMU_LOG_RECORD_SIZE);
-        if (!erase_pending) state = IMU_LOG_ERROR;
-        else if (record_count == IMU_LOG_MAX_RECORDS) {
-            record_count -= IMU_LOG_SECTOR_RECORDS;
+        if (!erase_pending) {
+            state = IMU_LOG_ERROR;
+        } else {
+            io_start_ms = HAL_GetTick();
+            if (record_count == IMU_LOG_MAX_RECORDS) {
+                record_count -= IMU_LOG_SECTOR_RECORDS;
+            }
         }
         return;
     }
@@ -456,8 +499,13 @@ void imu_log_process(void)
         return;
     }
     if (state != IMU_LOG_FINALIZING) return;
-    if (!write_header_finish_step(finish_step)) state = IMU_LOG_ERROR;
-    else if (++finish_step == 4U) state = IMU_LOG_READY;
+    if (!write_header_finish_step(finish_step)) {
+        state = IMU_LOG_ERROR;
+        return;
+    }
+    ++finish_step;
+    program_pending = true;
+    io_start_ms = HAL_GetTick();
 }
 
 void imu_log_get_info(imu_log_info_t *info)

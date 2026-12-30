@@ -105,7 +105,7 @@
 
 /* LOS 角度/角速度外环。必须通过约束测试核对符号。 */
 #define DART_GUIDANCE_YAW_SIGN          (1.0f) //yaw方向修正
-#define DART_GUIDANCE_PITCH_SIGN        (1.0f) //pitch方向修正
+#define DART_GUIDANCE_PITCH_SIGN        (-1.0f) //pitch方向修正
 
 /* 制导俯仰配平偏置 (rad/s, 基础角速度指令)。独立叠加在 q_cmd 上，
  * 新视觉帧中的偏置不受捕获项 cap_w 和置信度缩放影响；进入内环前，

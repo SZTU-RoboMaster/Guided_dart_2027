@@ -62,6 +62,11 @@ static void put_u32_le(uint8_t *target, uint32_t value)
 
 static bool send_reply(uint8_t type, const uint8_t *payload, uint8_t length)
 {
+    const dart_data_t *data = dart_data_get();
+    if (data != 0 && data->phase >= PHASE_LAUNCH && data->phase < PHASE_END) {
+        /* 飞行阶段禁止阻塞式串口应答，保障 200 Hz 实时性。 */
+        return false;
+    }
     uint8_t frame[LORA_PROTOCOL_MAX_FRAME];
     const size_t frame_length = lora_protocol_build(
         type, sequence++, HAL_GetTick(), payload, length, frame, sizeof(frame));

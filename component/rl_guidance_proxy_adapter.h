@@ -36,7 +36,8 @@ void rl_guidance_proxy_reset(rl_guidance_proxy_state_t *state);
 
 /* 航迹推算：首次有效调用把世界速度偏航角作为本次飞行的发射基准。
  * velocity_yaw_world_rad / velocity_pitch_world_rad 来自弹道估计器，
- * 俯仰角向上为正；v_est_mps 为当前速度估计。 */
+ * 俯仰角向下为正（函数内部取负号转为训练口径向上为正）；
+ * v_est_mps 为当前速度估计。 */
 bool rl_guidance_proxy_track(rl_guidance_proxy_state_t *state,
                              float velocity_yaw_world_rad,
                              float velocity_pitch_world_rad,
@@ -50,7 +51,9 @@ void rl_guidance_proxy_invalidate_observation(rl_guidance_proxy_state_t *state);
 
 /* 使用与训练一致的 16 维观测计算调优纯追踪基线及 PPO 角速率残差。
  * world_heading_rad 用发射前航向为零的机体偏航角；world_pitch_rad 为
- * AHRS 的绝对俯仰角（低头为正）。LOS 角为 guidance.c 输出的相对角。
+ * AHRS 的绝对俯仰角（抬头为正）；q_measured_rad_s 与输出 q_cmd_rad_s
+ * 均为抬头为正，los_pitch_rad 为目标偏下为正。LOS 角为 guidance.c
+ * 输出的相对角。
  * 返回 true 时 q_cmd/r_cmd 为已乘残差比例并限幅后的总指令；返回 false
  *（例如输入无效或航迹未建立）时调用者应回退到原制导链路。 */
 bool rl_guidance_proxy_command(rl_guidance_proxy_state_t *state,

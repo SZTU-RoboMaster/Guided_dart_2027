@@ -12,6 +12,7 @@ static uint8_t flash_memory[TEST_FLASH_SIZE];
 static uint32_t tick_ms;
 static uint32_t pending_erase;
 static int erase_polls;
+static int program_polls;
 static const uint16_t test_pulses[4] = {1100U, 1200U, 1300U, 1400U};
 
 uint32_t HAL_GetTick(void) { return tick_ms; }
@@ -23,14 +24,14 @@ bool external_flash_init(void) { return true; }
 
 bool external_flash_read(uint32_t address, void *data, uint32_t length)
 {
-    if (address + length > TEST_FLASH_SIZE || erase_polls != 0) return false;
+    if (address + length > TEST_FLASH_SIZE || erase_polls != 0 || program_polls != 0) return false;
     memcpy(data, flash_memory + address, length);
     return true;
 }
 
 bool external_flash_write(uint32_t address, const void *data, uint32_t length)
 {
-    if (address + length > TEST_FLASH_SIZE || erase_polls != 0) return false;
+    if (address + length > TEST_FLASH_SIZE || erase_polls != 0 || program_polls != 0) return false;
     const uint8_t *source = data;
     for (uint32_t i = 0; i < length; ++i) {
         assert((flash_memory[address + i] & source[i]) == source[i]);
@@ -39,10 +40,26 @@ bool external_flash_write(uint32_t address, const void *data, uint32_t length)
     return true;
 }
 
+bool external_flash_write_page_async(uint32_t address, const void *data, uint32_t length)
+{
+    if (data == NULL || length == 0U || address + length > TEST_FLASH_SIZE
+        || address % 256U + length > 256U
+        || erase_polls != 0 || program_polls != 0) return false;
+    const uint8_t *source = data;
+    for (uint32_t i = 0; i < length; ++i) {
+        assert((flash_memory[address + i] & source[i]) == source[i]);
+        flash_memory[address + i] = source[i];
+    }
+    /* 页数据在命令期间即进入 Flash 缓存，随后用若干次轮询模拟写周期。 */
+    /* W25Q 页编程最长约 3 ms；下一次 5 ms 轮询时应已完成。 */
+    program_polls = 1;
+    return true;
+}
+
 bool external_flash_erase_sector_async(uint32_t address)
 {
     if (address % TEST_SECTOR_SIZE != 0 || address >= TEST_FLASH_SIZE
-        || erase_polls != 0) return false;
+        || erase_polls != 0 || program_polls != 0) return false;
     pending_erase = address;
     erase_polls = 3;
     return true;
@@ -53,8 +70,18 @@ bool external_flash_get_busy(bool *busy)
     if (erase_polls > 0 && --erase_polls == 0) {
         memset(flash_memory + pending_erase, 0xFF, TEST_SECTOR_SIZE);
     }
-    *busy = erase_polls != 0;
+    if (erase_polls == 0 && program_polls > 0) --program_polls;
+    *busy = erase_polls != 0 || program_polls != 0;
     return true;
+}
+
+static void flash_finish_pending_program(void)
+{
+    /* 模拟板子掉电后 Flash 仍在完成页编程，重新上电时 WIP 才归零。 */
+    bool busy;
+    while (program_polls > 0) {
+        assert(external_flash_get_busy(&busy));
+    }
 }
 
 bool external_flash_wait_ready(void)
@@ -186,6 +213,7 @@ int main(void)
     assert(imu_log_start(IMU_LOG_SAMPLE_RATE_HZ));
     capture_samples(302U);
     const uint32_t second_last_tick = tick_ms;
+    flash_finish_pending_program();
     imu_log_init();
     imu_log_get_info(&info);
     /* 掉电前尚在 RAM 的末尾两帧不能伪装成已经持久化。 */
@@ -248,30 +276,31 @@ int main(void)
     assert(timestamp_at(0U) == append_first_tick
            && timestamp_at(14U) == second_batch_last);
 
-    /* 追加途中掉电：RAM 缓冲丢失，但已写进 Flash 的新旧记录都应通过扫描找回。 */
+    /* 追加途中掉电：正在页写队列中的最后一帧不会伪装为已持久化。 */
     imu_log_init();
     assert(imu_log_resume(IMU_LOG_SAMPLE_RATE_HZ));
     const uint32_t third_batch_last = tick_ms + 5U * 8U;
     capture_samples(8U);
+    flash_finish_pending_program();
     imu_log_init();
     imu_log_get_info(&info);
-    assert(info.state == IMU_LOG_READY && info.record_count == 23U);
+    assert(info.state == IMU_LOG_READY && info.record_count == 22U);
     assert(timestamp_at(0U) == append_first_tick
-           && timestamp_at(22U) == third_batch_last);
+           && timestamp_at(21U) == third_batch_last - 5U);
 
-    /* 23 + 70 > 64：日志写满后丢弃的是最旧扇区，而不是清空整份旧日志。 */
+    /* 22 + 70 > 64：日志写满后丢弃的是最旧扇区，而不是清空整份旧日志。 */
     const uint32_t ring_batch_start = tick_ms;
     assert(imu_log_resume(IMU_LOG_SAMPLE_RATE_HZ));
     capture_samples(70U);
     finish_log();
     imu_log_get_info(&info);
-    assert(info.record_count == 61U);
-    assert(timestamp_at(0U) == ring_batch_start + 10U * 5U
-           && timestamp_at(60U) == ring_batch_start + 70U * 5U);
+    assert(info.record_count == 60U);
+    assert(timestamp_at(0U) == ring_batch_start + 11U * 5U
+           && timestamp_at(59U) == ring_batch_start + 70U * 5U);
     imu_log_init();
     imu_log_get_info(&info);
-    assert(info.record_count == 61U
-           && timestamp_at(0U) == ring_batch_start + 10U * 5U);
+    assert(info.record_count == 60U
+           && timestamp_at(0U) == ring_batch_start + 11U * 5U);
 
     /* 满状态继续追加：覆盖下一个最旧扇区，最新记录仍接在末尾。 */
     const uint32_t tail_batch_last = tick_ms + 5U * 5U;
@@ -279,22 +308,22 @@ int main(void)
     capture_samples(5U);
     finish_log();
     imu_log_get_info(&info);
-    assert(info.record_count == 34U);
-    assert(timestamp_at(0U) == ring_batch_start + 42U * 5U
-           && timestamp_at(33U) == tail_batch_last);
+    assert(info.record_count == 33U);
+    assert(timestamp_at(0U) == ring_batch_start + 43U * 5U
+           && timestamp_at(32U) == tail_batch_last);
 
     /* 真实重启会把 HAL 毫秒计数归零；续写时间轴仍须接在旧记录之后。 */
     tick_ms = 0U;
     imu_log_init();
     imu_log_get_info(&info);
-    assert(info.record_count == 34U && timestamp_at(33U) == tail_batch_last);
+    assert(info.record_count == 33U && timestamp_at(32U) == tail_batch_last);
     assert(imu_log_resume(IMU_LOG_SAMPLE_RATE_HZ));
     capture_samples(3U);
     finish_log();
     imu_log_get_info(&info);
-    assert(info.record_count == 37U);
-    assert(timestamp_at(34U) == tail_batch_last + 5U
-           && timestamp_at(36U) == tail_batch_last + 15U);
+    assert(info.record_count == 36U);
+    assert(timestamp_at(33U) == tail_batch_last + 5U
+           && timestamp_at(35U) == tail_batch_last + 15U);
 
     /* 模拟旧版格式留下的 V2 日志，重启后必须仍按 32 字节读取且不擦除。 */
     memset(flash_memory, 0xFF, sizeof(flash_memory));

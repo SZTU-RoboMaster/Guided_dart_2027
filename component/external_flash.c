@@ -16,6 +16,8 @@
 #define FLASH_CS_PIN  GPIO_PIN_12
 #define FLASH_SIZE_BYTES (16UL * 1024UL * 1024UL)
 #define W25Q_PAGE_SIZE 256UL
+#define FLASH_SPI_TIMEOUT_MS      3U   /* 运行期短命令/单页(≤256B)超时，严防拖垮 5 ms 周期 */
+#define FLASH_SPI_READ_TIMEOUT_MS 20U  /* 地面导出整块读取超时 */
 
 static bool ready;
 
@@ -24,14 +26,14 @@ static void deselect_flash(void) { HAL_GPIO_WritePin(FLASH_CS_PORT, FLASH_CS_PIN
 
 static bool transfer(const uint8_t *tx, uint8_t *rx, uint16_t length)
 {
-    return HAL_SPI_TransmitReceive(&hspi2, (uint8_t *)tx, rx, length, 100U) == HAL_OK;
+    return HAL_SPI_TransmitReceive(&hspi2, (uint8_t *)tx, rx, length, FLASH_SPI_TIMEOUT_MS) == HAL_OK;
 }
 
 static bool write_enable(void)
 {
     const uint8_t command = 0x06U;
     select_flash();
-    const bool ok = HAL_SPI_Transmit(&hspi2, (uint8_t *)&command, 1U, 100U) == HAL_OK;
+    const bool ok = HAL_SPI_Transmit(&hspi2, (uint8_t *)&command, 1U, FLASH_SPI_TIMEOUT_MS) == HAL_OK;
     deselect_flash();
     return ok;
 }
@@ -66,8 +68,8 @@ bool external_flash_read_jedec(uint32_t *jedec)
     const uint8_t command = 0x9FU;
     uint8_t id[3] = {0};
     select_flash();
-    const bool ok = HAL_SPI_Transmit(&hspi2, (uint8_t *)&command, 1U, 100U) == HAL_OK
-                 && HAL_SPI_Receive(&hspi2, id, sizeof(id), 100U) == HAL_OK;
+    const bool ok = HAL_SPI_Transmit(&hspi2, (uint8_t *)&command, 1U, FLASH_SPI_TIMEOUT_MS) == HAL_OK
+                 && HAL_SPI_Receive(&hspi2, id, sizeof(id), FLASH_SPI_TIMEOUT_MS) == HAL_OK;
     deselect_flash();
     if (!ok) return false;
     *jedec = ((uint32_t)id[0] << 16U) | ((uint32_t)id[1] << 8U) | id[2];
@@ -94,8 +96,8 @@ bool external_flash_read(uint32_t address, void *data, uint32_t length)
         || length > FLASH_SIZE_BYTES - address) return false;
     uint8_t command[4] = {0x03U, (uint8_t)(address >> 16U), (uint8_t)(address >> 8U), (uint8_t)address};
     select_flash();
-    const bool ok = HAL_SPI_Transmit(&hspi2, command, sizeof(command), 100U) == HAL_OK
-                 && HAL_SPI_Receive(&hspi2, data, (uint16_t)length, 100U) == HAL_OK;
+    const bool ok = HAL_SPI_Transmit(&hspi2, command, sizeof(command), FLASH_SPI_TIMEOUT_MS) == HAL_OK
+                 && HAL_SPI_Receive(&hspi2, data, (uint16_t)length, FLASH_SPI_READ_TIMEOUT_MS) == HAL_OK;
     deselect_flash();
     return ok;
 }
@@ -112,27 +114,37 @@ bool external_flash_erase_sector_async(uint32_t address)
     if (!write_enable()) return false;
     uint8_t command[4] = {0x20U, (uint8_t)(address >> 16U), (uint8_t)(address >> 8U), (uint8_t)address};
     select_flash();
-    const bool ok = HAL_SPI_Transmit(&hspi2, command, sizeof(command), 100U) == HAL_OK;
+    const bool ok = HAL_SPI_Transmit(&hspi2, command, sizeof(command), FLASH_SPI_TIMEOUT_MS) == HAL_OK;
+    deselect_flash();
+    return ok;
+}
+
+bool external_flash_write_page_async(uint32_t address, const void *data, uint32_t length)
+{
+    /* W25Q 单次页编程不得跨 256 字节页边界，且长度不能为 0。 */
+    if (!ready || data == 0 || length == 0U || address >= FLASH_SIZE_BYTES
+        || length > FLASH_SIZE_BYTES - address) return false;
+    const uint32_t page_offset = address % W25Q_PAGE_SIZE;
+    if (length > W25Q_PAGE_SIZE - page_offset) return false;
+    if (!write_enable()) return false;
+    uint8_t command[4] = {0x02U, (uint8_t)(address >> 16U), (uint8_t)(address >> 8U), (uint8_t)address};
+    select_flash();
+    const bool ok = HAL_SPI_Transmit(&hspi2, command, sizeof(command), FLASH_SPI_TIMEOUT_MS) == HAL_OK
+                 && HAL_SPI_Transmit(&hspi2, (uint8_t *)data, (uint16_t)length, FLASH_SPI_TIMEOUT_MS) == HAL_OK;
     deselect_flash();
     return ok;
 }
 
 bool external_flash_write(uint32_t address, const void *data, uint32_t length)
 {
-    /* W25Q 页编程不能跨 256 字节页边界，按当前地址剩余页空间拆分。 */
     if (!ready || data == 0 || length == 0U || address >= FLASH_SIZE_BYTES
         || length > FLASH_SIZE_BYTES - address) return false;
     const uint8_t *source = (const uint8_t *)data;
     while (length != 0U) {
         const uint32_t page_offset = address % W25Q_PAGE_SIZE;
         const uint32_t count = (length < W25Q_PAGE_SIZE - page_offset) ? length : W25Q_PAGE_SIZE - page_offset;
-        if (!write_enable()) return false;
-        uint8_t command[4] = {0x02U, (uint8_t)(address >> 16U), (uint8_t)(address >> 8U), (uint8_t)address};
-        select_flash();
-        const bool ok = HAL_SPI_Transmit(&hspi2, command, sizeof(command), 100U) == HAL_OK
-                     && HAL_SPI_Transmit(&hspi2, (uint8_t *)source, (uint16_t)count, 100U) == HAL_OK;
-        deselect_flash();
-        if (!ok || !external_flash_wait_ready()) return false;
+        if (!external_flash_write_page_async(address, source, count)
+            || !external_flash_wait_ready()) return false;
         address += count;
         source += count;
         length -= count;
