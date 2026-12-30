@@ -180,7 +180,7 @@ DEBUG_EVERY_N = 30
 # "always"；"auto" 会等到 conf >= CONF_STRONG 才开始录制，可能错过首次捕获。
 # MJPEG 编码会占用处理时间并降低帧率。修改录像设置后，应通过 OSD 的 FPS 或
 # 开启 DEBUG_PRINT 后的串口输出确认实际帧率；过低时降低 RECORD_FPS 或关闭录像。
-RECORD_MODE = "auto"
+RECORD_MODE = "off"
 RECORD_FPS = 15
 RECORD_QUALITY = 50
 RECORD_SEGMENT_SECONDS = 60
@@ -352,12 +352,16 @@ def tracking_roi_half(tracker):
 
 # ============================================================
 # Camera and UART
+# sensor.set_hmirror(True)左右对称
+# sensor.set_vflip(True)上下颠倒
 # ============================================================
 
 def init_sensor():
     sensor.reset()
     sensor.set_pixformat(sensor.RGB565)
     sensor.set_framesize(sensor.QVGA)
+    sensor.set_hmirror(True)
+    sensor.set_vflip(True)
     try:
         sensor.set_framerate(FPS_TARGET)
     except Exception:
