@@ -142,7 +142,7 @@ int lora_param_handle_frame(uint8_t message_type,
             send_ack(message_type, 2U);
             return 1;
         }
-        /* 校准只做一次并写入外挂 Flash；以后上电由 dart_control_init 恢复。 */
+        /* 上位机校准会写入外挂 Flash；上电时 dart_control_init 仍会重新做静止校准。 */
         send_ack(message_type, imu_calibration_run_and_save() ? 0U : 3U);
         return 1;
     }

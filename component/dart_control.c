@@ -173,9 +173,13 @@ dart_status_t dart_control_init(void)
         status = DART_ERR_IMU_READ;
         return status;
     }
-    /* 优先恢复外挂 Flash 中的一次性校准结果；没有记录时等待上位机指令。 */
-    (void)imu_calibration_load();
-    /* 不在上电路径同步执行陀螺校准，避免阻塞 LoRa 收发服务。 */
+    /* 上电后在静止条件下重新校准陀螺零偏；校准失败时保留启动偏转，
+     * 不进入待发射状态，避免使用未校准的角速度进行闭环控制。 */
+    if (!imu_calibrate_gyro_bias()) {
+        ready = false;
+        status = DART_ERR_IMU_CALIBRATION;
+        return status;
+    }
     ahrs_init(&ahrs, DART_AHRS_KP_GROUND, DART_AHRS_KI_GROUND,
               DART_CONTROL_DT);
     ballistic_estimator_init(&ballistic_estimator);
@@ -208,7 +212,7 @@ dart_status_t dart_control_init(void)
     status = DART_ERR_CONTROL_START;
     return status;
   }
-  /* 本地初始化、IMU 校准和姿态预热完成，回中后再允许控制周期运行。 */
+  /* 本地初始化和 IMU 静止校准完成，回中后再允许控制周期运行。 */
   servo_all_center();
   ready = true;
     return status;
