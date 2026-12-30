@@ -1,5 +1,40 @@
 # 修改说明
 
+## 2026-12-30：上电 IMU 校准改为失败无限重试
+
+### 问题
+
+上电静止校准一次失败后，`dart_control_init()` 会返回 `DART_ERR_IMU_CALIBRATION`，
+控制状态停在 `PHASE_IDLE(0)`，只能重新上电。冷启动时舵机启动扰动或短时间未静止
+都可能触发该保护，导致设备无法进入待发射状态。
+
+### 修改
+
+- 新增 `imu_calibrate_gyro_bias_wait()`：反复调用原有的静止校准，失败后重新等待、
+  采样，不设置总时限，直到校准成功才返回。
+- `dart_control_init()` 改为调用该上电等待函数；校准期间保持四路舵机 15° 启动偏转，
+  成功后继续姿态初始化、自动进入 `PHASE_ARMED`、舵机回中并启动控制周期。
+- 保留 `imu_calibrate_gyro_bias()` 的 5 秒限时版本，只供上位机手动陀螺校准使用，
+  避免 LoRa 命令处理期间无限占用主循环；上电路径不受这个限时影响。
+- 更新 `ARCHITECTURE.md` 中的上电校准失败处理说明。
+
+### 验证
+
+- 使用工程缓存的 ARM GCC 工具链重新构建成功：
+  - FLASH：120168 / 131072 字节
+  - RAM：21704 / 32768 字节
+  - `build/Guided_dart_2027.bin`：120168 字节
+  - BIN SHA256：`E071DDC2543852CE7DF3CAF5D810DF1079006E7D4B49B3A4617CB5920D345D46`
+- 本次只验证了编译和链接，未进行实机静止校准或飞行验证。
+
+### 涉及文件
+
+- `component/imu.h`
+- `component/imu.c`
+- `component/dart_control.c`
+- `ARCHITECTURE.md`
+- `CHANGELOG.md`
+
 ## 2026-12-30：调整 OpenMV 相机成像方向与录像设置
 
 - 将 `RECORD_MODE` 从 `"auto"` 改为 `"off"`，默认不在飞行时录制 MJPEG 视频，
@@ -11,6 +46,9 @@
 - 涉及文件：`openmv_vision_guidance_2027.py`。
 
 ## 2026-12-30：恢复上电 IMU 静止校准
+
+本节记录第一次提交 `aa95a42` 时的行为；其中上电校准失败后返回空闲的处理已由最上方
+“上电 IMU 校准改为失败无限重试”一节更新。
 
 ### 问题
 

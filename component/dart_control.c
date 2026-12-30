@@ -173,13 +173,9 @@ dart_status_t dart_control_init(void)
         status = DART_ERR_IMU_READ;
         return status;
     }
-    /* 上电后在静止条件下重新校准陀螺零偏；校准失败时保留启动偏转，
-     * 不进入待发射状态，避免使用未校准的角速度进行闭环控制。 */
-    if (!imu_calibrate_gyro_bias()) {
-        ready = false;
-        status = DART_ERR_IMU_CALIBRATION;
-        return status;
-    }
+    /* 上电后在静止条件下重新校准陀螺零偏；失败会重新等待传感器稳定并再次
+     * 采样，直到成功后才继续武装，过程中舵机保持启动偏转。 */
+    imu_calibrate_gyro_bias_wait();
     ahrs_init(&ahrs, DART_AHRS_KP_GROUND, DART_AHRS_KI_GROUND,
               DART_CONTROL_DT);
     ballistic_estimator_init(&ballistic_estimator);

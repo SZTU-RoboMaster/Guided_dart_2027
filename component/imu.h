@@ -30,6 +30,8 @@ bool imu_is_available(void);
 bool imu_read(imu_data_t *out);
 /* 静止检测与零偏校准通过时返回 true，重试耗尽返回 false。 */
 bool imu_calibrate_gyro_bias(void);
+/* 上电初始化使用：失败后重新等待并采样，直到校准成功才返回。 */
+void imu_calibrate_gyro_bias_wait(void);
 void imu_get_gyro_bias(float *bx, float *by, float *bz);
 void imu_set_gyro_bias(float bx, float by, float bz);
 bool imu_gyro_bias_valid(void);

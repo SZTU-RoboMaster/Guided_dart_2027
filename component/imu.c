@@ -565,6 +565,14 @@ bool imu_calibrate_gyro_bias(void)
   return done;
 }
 
+void imu_calibrate_gyro_bias_wait(void)
+{
+    /* 上电路径不设总超时：机体未静止或采样失败时重新稳定传感器并再次采样。
+     * 上位机手动校准仍调用有超时的 imu_calibrate_gyro_bias()，避免一直占用主循环。 */
+    while (!imu_calibrate_gyro_bias()) {
+    }
+}
+
 void imu_get_gyro_bias(float *bx, float *by, float *bz)
 {
     *bx = gyro_bias_x;
