@@ -17,7 +17,7 @@ raw[14]  ──→  raw_ax    int16_t   加计 X 原始 (LSB)
              raw_t     int16_t   温度原始
 
 常量: GYRO_SCALE  = π/180/16.384    (LSB → rad/s，±2000 dps)
-      ACCEL_SCALE = 9.81/2048.0     (LSB → m/s²，±16 g)
+      ACCEL_SCALE = 9.81/1024.0     (LSB → m/s²，±32 g)
       gyro_bias_x/y/z               (校准零偏, 初值 0)
 
 ══════════════════════════════════════════════════════════════════
@@ -170,10 +170,10 @@ delta[3] → 1500+δ×500 → TIM4_CH2 → PB7 → 舵机4 (右后翼)
 #define IMU_GYRO_FS_DPS               2000.0f
 #define GYRO_SCALE   ((float)(3.14159265359 / 180.0 / 16.384))
 
-/* ICM-45686 ACCEL_CONFIG0[6:4]=001：±16 g → LSB/g = 2048 */
-#define IMU_ACCEL_CONFIG0_FS_16G      0x10U
-#define IMU_ACCEL_FS_G                16.0f
-#define ACCEL_SCALE  ((float)(9.81 / 2048.0))
+/* ICM-45686 ACCEL_CONFIG0[6:4]=000：±32 g → LSB/g = 1024。 */
+#define IMU_ACCEL_CONFIG0_FS_32G      0x00U
+#define IMU_ACCEL_FS_G                32.0f
+#define ACCEL_SCALE  ((float)(9.81 / 1024.0))
 
 /* 软件低通滤波系数 */
 #define IMU_LPF_ALPHA_GYRO   0.33f
@@ -356,8 +356,8 @@ void imu_init(void)
     /* ── 7. 陀螺: ±2000dps, ODR 1600Hz ── */
     icm_write_reg(ICM_REG_GYRO_CONFIG0, IMU_GYRO_CONFIG0_FS_2000_DPS | 0x05U);
 
-    /* ── 8. 加速度: ±16g, ODR 1600Hz ── */
-    icm_write_reg(ICM_REG_ACCEL_CONFIG0, IMU_ACCEL_CONFIG0_FS_16G | 0x05U);
+    /* ── 8. 加速度: ±32g, ODR 1600Hz ── */
+    icm_write_reg(ICM_REG_ACCEL_CONFIG0, IMU_ACCEL_CONFIG0_FS_32G | 0x05U);
 
     /* ── 9. LPF: ODR/4 ── */
     uint8_t reg = icm_read_reg16(ICM_REG_IPREG_SYS2_REG_131);

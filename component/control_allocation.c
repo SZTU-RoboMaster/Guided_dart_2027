@@ -78,7 +78,7 @@ void ca_init(control_allocator_t *ca, float dt)
     /* ── B 矩阵：V4.0 共面 45° X 型尾舵，采用角加速度效能口径 ── */
     /*
      * 舵面编号为 V4.0 共面 X 型尾舵 1~4，当前符号矩阵为：
-     *   滚转：[+,+,+,+]；俯仰：[+,-,+,-]；偏航：[+,+,-,-]
+     *   滚转：[+,+,+,+]；俯仰：[-,+,-,+]；偏航：[+,+,-,-]
      */
 
     /* 滚转：四舵同向 */
@@ -87,7 +87,7 @@ void ca_init(control_allocator_t *ca, float dt)
     ca->B[0][2] = DART_B_ROLL_3;
     ca->B[0][3] = DART_B_ROLL_4;
 
-    /* 俯仰：[+,-,+,-] */
+    /* 俯仰：[-,+,-,+] */
     ca->B[1][0] = DART_B_PITCH_1;
     ca->B[1][1] = DART_B_PITCH_2;
     ca->B[1][2] = DART_B_PITCH_3;
@@ -169,7 +169,8 @@ void ca_allocate(control_allocator_t *ca,
     /* ═══ 1. 动压缩放 ═══ */
     float q_est = 0.5f * 1.225f * V_est * V_est;
     float q_scale = q_est / ca->q_nominal;
-    if (q_scale < 0.2f) q_scale = 0.2f;     /* 防止低速时增益为 0 */
+    /* 末段速度下降时动压补偿增益最多约放大 1.8 倍，避免舵效过激引发偏航起振。 */
+    if (q_scale < 0.55f) q_scale = 0.55f;
     if (q_scale > 4.0f) q_scale = 4.0f;     /* 防止高速时指令过小 */
 
     float B_scaled[CA_NUM_AXES][CA_NUM_SERVOS];

@@ -10,7 +10,7 @@
  * PITCH_BIAS_RATE (其灵敏度含 t_go²)，以及 V_LAUNCH/V_TAU。 */
 #define DART_TARGET_RANGE_M             24.09f  /* RM场地蓝图: 发射口(1.726,4.230)至基地(25.593,7.500) */
 #define DART_TARGET_LATERAL_RANGE_M     0.56f   /* 目标横向移动范围 (±280 mm) */
-#define DART_MISSION_FLIGHT_TIME_S      1.90f    /* 标称滞空时间 */
+#define DART_MISSION_FLIGHT_TIME_S      2.02f    /* 对齐实测 2.01~2.09 s 滞空时间 */
 
 #define DART_CONTROL_HZ                 200.0f
 #define DART_CONTROL_DT                 (1.0f / DART_CONTROL_HZ)
@@ -45,7 +45,7 @@
 /* 1=使用200Hz陀螺环形缓冲对OpenMV融合像素速度做时间对齐，消除高角速度假LOS速率。 */
 #define DART_GUIDANCE_GYRO_SYNC_DELAY_S         0.020f
 
-#define DART_RL_RESIDUAL_ENABLE                 1
+#define DART_RL_RESIDUAL_ENABLE                 0
 /* 1=叠加原16维PPO残差(rl_guidance_policy.c)；0=关闭。 */
 #define DART_RL_RESIDUAL_SCALE                  1.0f /* 新旧残差共用；首飞保守验证可先设 0.5f */
 
@@ -75,9 +75,9 @@
 #define DART_GUIDANCE_PREDICT_ACCEL_UNCERTAINTY_RAD_S2  1.00f
 #define DART_GUIDANCE_PREDICT_UNCERTAINTY_LIMIT_RAD     0.15f
 
-/* 相机参数：使用 OpenMV 镜头标定结果替换。 */
-#define DART_CAMERA_FX_PX               320.0f
-#define DART_CAMERA_FY_PX               240.0f
+/* 相机参数：当前镜头 FX / FY 统一取 290 px；更换广角镜头后填入实测标定值。 */
+#define DART_CAMERA_FX_PX               290.0f
+#define DART_CAMERA_FY_PX               290.0f
 #define DART_CAMERA_CX_PX               160.0f
 #define DART_CAMERA_CY_PX               120.0f
 #define DART_CAMERA_YAW_OFFSET_RAD      0.0f
@@ -204,12 +204,12 @@
 #define DART_GUIDANCE_ROLL_RATE_LIMIT   2.5f
 
 /* 角速度内环：微分项取自实测角速度，而非指令误差。 */
-#define DART_RATE_KP_P                  0.20f         //滚转roll
-#define DART_RATE_KP_Q                  1.80f         //俯仰pitch（基地寻优）
-#define DART_RATE_KP_R                  1.80f         //偏航yaw（基地寻优）
+#define DART_RATE_KP_P                  0.35f         //滚转roll（适当加硬，减小静差）
+#define DART_RATE_KP_Q                  1.00f         //俯仰pitch（降热，抑制末段振荡）
+#define DART_RATE_KP_R                  1.00f         //偏航yaw（降热，抑制末段振荡）
 #define DART_RATE_KD_P                  0.010f
-#define DART_RATE_KD_Q                  0.040f
-#define DART_RATE_KD_R                  0.040f
+#define DART_RATE_KD_Q                  0.020f
+#define DART_RATE_KD_R                  0.020f
 #define DART_RATE_ACCEL_LPF_ALPHA       0.19f
 #define DART_MOMENT_LIMIT               1.50f
 
@@ -231,11 +231,11 @@
 #define DART_AHRS_INFLIGHT_ACCEL_WEIGHT 0.01f
 
 /* 发射与状态判定阈值。 */
-#define DART_LAUNCH_ACCEL_MPS2          24.4f
+#define DART_LAUNCH_ACCEL_MPS2          40.0f
 #define DART_LAUNCH_CONFIRM_S           0.010f
 #define DART_LAUNCH_HOLDOFF_S           0.050f
-#define DART_IMPACT_ACCEL_MPS2          34.0f /* ICM 配置量程为正负 16 g */
-#define DART_IMPACT_BLANKING_S          2.0f
+#define DART_IMPACT_ACCEL_MPS2          34.0f /* ICM 配置量程为正负 32 g */
+#define DART_IMPACT_BLANKING_S          1.2f     /* 提前解除撞击屏蔽，避免错过实测约 2.0 s 的撞靶脉冲 */
 #define DART_MAX_FLIGHT_TIME_S          420.0f
 
 /* 简化空速调度。用于缩放控制效能 (q_scale)、fallback_tgo() 和遥测。
@@ -288,7 +288,7 @@
 #define DART_SERVO_SPAN_US              500.0f
 /* DART_SERVO_SPAN_US 500 μs 对应的单侧偏转角度；标准 180° 舵机 500~2500 μs 单侧 500 μs 对应 45°，若为 270° 舵机改为 67.5°。 */
 #define DART_SERVO_SPAN_DEG             45.0f
-#define DART_SERVO_DELTA_LIMIT          0.7f
+#define DART_SERVO_DELTA_LIMIT          0.42f    /* 约 ±18.9°，对应 1290~1710 us */
 #define DART_SERVO_RATE_LIMIT_PER_S     10.0f
 #define DART_SERVO_DEADBAND             0.006f
 #define DART_SERVO_DEADBAND_BOOST       0.0f
@@ -302,10 +302,10 @@
 #define DART_B_ROLL_2  (0.54f)
 #define DART_B_ROLL_3  (0.54f)
 #define DART_B_ROLL_4  (0.54f)
-#define DART_B_PITCH_1 (+0.60f)//0.6
-#define DART_B_PITCH_2 (-0.60f)
-#define DART_B_PITCH_3 (+0.60f)
-#define DART_B_PITCH_4 (-0.60f)
+#define DART_B_PITCH_1 (-0.60f)
+#define DART_B_PITCH_2 (+0.60f)
+#define DART_B_PITCH_3 (-0.60f)
+#define DART_B_PITCH_4 (+0.60f)
 #define DART_B_YAW_1   (+0.60f)
 #define DART_B_YAW_2   (+0.60f)
 #define DART_B_YAW_3   (-0.60f)

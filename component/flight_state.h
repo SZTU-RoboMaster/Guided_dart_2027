@@ -30,6 +30,10 @@ typedef struct {
 void flight_state_init(flight_state_t *fs);
 void flight_state_arm(flight_state_t *fs);
 void flight_state_update(flight_state_t *fs, float accel_mag, float dt);
+void flight_state_update_with_launch_accel(flight_state_t *fs,
+                                           float launch_accel_x,
+                                           float accel_mag,
+                                           float dt);
 void flight_state_vision_event(flight_state_t *fs,
                                bool new_frame,
                                bool target_valid,

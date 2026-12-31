@@ -156,7 +156,8 @@ static void stabilization_command(float *p_cmd, float *q_cmd, float *r_cmd)
 {
     *p_cmd = clampf(-1.2f * data.flight_roll, -2.0f, 2.0f);
     *q_cmd = 0.0f;
-    *r_cmd = clampf(-0.35f * data.r, -1.0f, 1.0f);
+    /* 角速度内环的 kp_r·(0-r) 已提供偏航阻尼，外环不再重复叠加。 */
+    *r_cmd = 0.0f;
 }
 
 dart_status_t dart_control_init(void)
@@ -341,7 +342,8 @@ void dart_control_process(void)
                          + data.az * data.az);
 
     flight_phase_t phase_before = flight_state.phase;
-    flight_state_update(&flight_state, data.accel_mag, DART_CONTROL_DT);
+    flight_state_update_with_launch_accel(&flight_state, data.ax,
+                                          data.accel_mag, DART_CONTROL_DT);
     /* 发射确认后自动续写：旧场次保留到容量写满后再覆盖最旧记录；无旧日志时新建。 */
     if (phase_before == PHASE_ARMED && flight_state.phase == PHASE_LAUNCH) {
         (void)imu_log_resume(IMU_LOG_SAMPLE_RATE_HZ);
@@ -587,14 +589,18 @@ void dart_control_process(void)
 
   /* 每周期从制导基础指令计算，避免在相邻视觉帧之间重复累乘增益。
    * 自稳、捕获和失效保护阶段保持各自原有的指令与阻尼行为。 */
+#if DART_RL_RESIDUAL_ENABLE
   static float rl_prev_p_cmd = 0.0f;
   static float rl_prev_q_cmd = 0.0f;
   static float rl_prev_r_cmd = 0.0f;
+#endif
   if (flight_state.phase == PHASE_GUIDE || flight_state.phase == PHASE_COAST) {
+    /* 丢帧预测超时或误差超限时 authority 会归零，此时禁止任何 RL 基于过期 LOS 输出指令。 */
+    const bool guidance_authority_valid = last_guidance.authority > 0.0f;
 #if DART_RL_PROXY_ENABLE
-    /* 新策略以调优纯追踪输出为基线；若航迹、目标或网络输入无效，
-     * 本周期完整回退原来的 TGO 制导（以及启用的旧 PPO 残差）。 */
-    if (data.ballistic_valid && guidance.target_initialized) {
+    /* 新策略以调优纯追踪输出为基线；若航迹、目标、预测权限或网络输入无效，
+     * 本周期不调用 RL 代理，避免丢帧超时后拿冻结 LOS 盲打满舵。 */
+    if (data.ballistic_valid && guidance.target_initialized && guidance_authority_valid) {
         float proxy_q_cmd = 0.0f;
         float proxy_r_cmd = 0.0f;
         control_proxy_applied = rl_guidance_proxy_command(
@@ -602,50 +608,58 @@ void dart_control_process(void)
             last_guidance.los_yaw, last_guidance.los_pitch,
             data.q, data.r, &proxy_q_cmd, &proxy_r_cmd);
         if (control_proxy_applied) {
-            q_cmd = proxy_q_cmd;
-            r_cmd = proxy_r_cmd;
+            /* 在 COAST 衰减期按 authority 平滑收权，防止丢帧瞬间满舵硬切。 */
+            const float coast_scale = (flight_state.phase == PHASE_COAST)
+                                    ? clampf(last_guidance.authority, 0.0f, 1.0f)
+                                    : 1.0f;
+            q_cmd = proxy_q_cmd * coast_scale;
+            r_cmd = proxy_r_cmd * coast_scale;
         }
     }
 #endif
     if (!control_proxy_applied) {
 #if DART_RL_PROXY_ENABLE
-      /* 回退期间不延续旧航迹观测的滤波历史，重新接回时从当前视线初始化。 */
+      /* 回退或超时期间不延续旧航迹观测的滤波历史，重新接回时从当前视线初始化。 */
       rl_guidance_proxy_invalidate_observation(&rl_proxy_state);
 #endif
-      guidance_apply_tgo_gain(tgo_s, &q_cmd, &r_cmd);
+      if (guidance_authority_valid) {
+        guidance_apply_tgo_gain(tgo_s, &q_cmd, &r_cmd);
 #if DART_RL_RESIDUAL_ENABLE
-      rl_guidance_obs_t rl_obs;
-      rl_obs.flight_roll_rad  = data.flight_roll;
-      rl_obs.flight_pitch_rad = data.flight_pitch;
-      rl_obs.p_rad_s          = data.p;
-      rl_obs.q_rad_s          = data.q;
-      rl_obs.r_rad_s          = data.r;
-      rl_obs.los_yaw_rad      = last_guidance.los_yaw;
-      rl_obs.los_pitch_rad    = last_guidance.los_pitch;
-      rl_obs.los_yaw_rate     = last_guidance.los_yaw_rate;
-      rl_obs.los_pitch_rate   = last_guidance.los_pitch_rate;
-      rl_obs.vision_locked    = guidance.target_initialized;
-      rl_obs.vision_age_ms    = target_age_ms;
-      rl_obs.tgo_s            = tgo_s;
-      rl_obs.v_est_mps        = data.V_est;
-      rl_obs.prev_p_cmd       = rl_prev_p_cmd;
-      rl_obs.prev_q_cmd       = rl_prev_q_cmd;
-      rl_obs.prev_r_cmd       = rl_prev_r_cmd;
-      float rl_dp = 0.0f, rl_dq = 0.0f, rl_dr = 0.0f;
-      rl_guidance_infer(&rl_obs, (uint8_t)flight_state.phase, &rl_dp, &rl_dq, &rl_dr);
-      p_cmd = clampf(p_cmd + DART_RL_RESIDUAL_SCALE * rl_dp, -DART_GUIDANCE_ROLL_RATE_LIMIT, DART_GUIDANCE_ROLL_RATE_LIMIT);
-      q_cmd = clampf(q_cmd + DART_RL_RESIDUAL_SCALE * rl_dq, -DART_GUIDANCE_RATE_LIMIT, DART_GUIDANCE_RATE_LIMIT);
-      r_cmd = clampf(r_cmd + DART_RL_RESIDUAL_SCALE * rl_dr, -DART_GUIDANCE_RATE_LIMIT, DART_GUIDANCE_RATE_LIMIT);
+        rl_guidance_obs_t rl_obs;
+        rl_obs.flight_roll_rad  = data.flight_roll;
+        rl_obs.flight_pitch_rad = data.flight_pitch;
+        rl_obs.p_rad_s          = data.p;
+        rl_obs.q_rad_s          = data.q;
+        rl_obs.r_rad_s          = data.r;
+        rl_obs.los_yaw_rad      = last_guidance.los_yaw;
+        rl_obs.los_pitch_rad    = last_guidance.los_pitch;
+        rl_obs.los_yaw_rate     = last_guidance.los_yaw_rate;
+        rl_obs.los_pitch_rate   = last_guidance.los_pitch_rate;
+        rl_obs.vision_locked    = guidance.target_initialized;
+        rl_obs.vision_age_ms    = target_age_ms;
+        rl_obs.tgo_s            = tgo_s;
+        rl_obs.v_est_mps        = data.V_est;
+        rl_obs.prev_p_cmd       = rl_prev_p_cmd;
+        rl_obs.prev_q_cmd       = rl_prev_q_cmd;
+        rl_obs.prev_r_cmd       = rl_prev_r_cmd;
+        float rl_dp = 0.0f, rl_dq = 0.0f, rl_dr = 0.0f;
+        rl_guidance_infer(&rl_obs, (uint8_t)flight_state.phase, &rl_dp, &rl_dq, &rl_dr);
+        p_cmd = clampf(p_cmd + DART_RL_RESIDUAL_SCALE * rl_dp, -DART_GUIDANCE_ROLL_RATE_LIMIT, DART_GUIDANCE_ROLL_RATE_LIMIT);
+        q_cmd = clampf(q_cmd + DART_RL_RESIDUAL_SCALE * rl_dq, -DART_GUIDANCE_RATE_LIMIT, DART_GUIDANCE_RATE_LIMIT);
+        r_cmd = clampf(r_cmd + DART_RL_RESIDUAL_SCALE * rl_dr, -DART_GUIDANCE_RATE_LIMIT, DART_GUIDANCE_RATE_LIMIT);
 #endif
+      }
     }
   } else {
 #if DART_RL_PROXY_ENABLE
     rl_guidance_proxy_invalidate_observation(&rl_proxy_state);
 #endif
   }
+#if DART_RL_RESIDUAL_ENABLE
   rl_prev_p_cmd = p_cmd;
   rl_prev_q_cmd = q_cmd;
   rl_prev_r_cmd = r_cmd;
+#endif
 
   data.tgo_s = tgo_s;
   data.p_cmd = p_cmd;

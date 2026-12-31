@@ -238,7 +238,7 @@ int main(void)
     assert(info.record_count == 8U && timestamp_at(7U) == fourth_last_tick);
 
     assert(imu_log_start(IMU_LOG_SAMPLE_RATE_HZ));
-    /* v4 日志仍只使用 8 KB RAM，完整缓冲可异步写完。 */
+    /* v4 日志使用 12 KB RAM 缓冲，完整缓冲可异步写完。 */
     dart_data_t data = {0};
     data.phase = PHASE_GUIDE;
     for (uint32_t i = 0U; i < 128U; ++i) {

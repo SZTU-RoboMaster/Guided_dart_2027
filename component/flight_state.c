@@ -32,6 +32,14 @@ void flight_state_arm(flight_state_t *fs)
 
 void flight_state_update(flight_state_t *fs, float accel_mag, float dt)
 {
+    flight_state_update_with_launch_accel(fs, accel_mag, accel_mag, dt);
+}
+
+void flight_state_update_with_launch_accel(flight_state_t *fs,
+                                           float launch_accel_x,
+                                           float accel_mag,
+                                           float dt)
+{
     if (!fs->initialized) return;
     fs->phase_time_s += dt;
     if (flight_state_is_flying(fs)) fs->flight_time_s += dt;
@@ -51,7 +59,8 @@ void flight_state_update(flight_state_t *fs, float accel_mag, float dt)
 
     switch (fs->phase) {
     case PHASE_ARMED:
-        if (accel_mag >= DART_LAUNCH_ACCEL_MPS2) {
+        /* 仅响应机身前向 +X 发射过载，避免搬动或侧向磕碰误触发发射。 */
+        if (launch_accel_x >= DART_LAUNCH_ACCEL_MPS2) {
             fs->launch_confirm_s += dt;
             if (fs->launch_confirm_s >= DART_LAUNCH_CONFIRM_S) {
                 set_phase(fs, PHASE_LAUNCH);

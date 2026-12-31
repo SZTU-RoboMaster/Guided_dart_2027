@@ -68,20 +68,20 @@ FPS_TARGET = 70
 UART_PORT = 3
 UART_BAUD = 921600
 
-EXPOSURE_US = 3000
-GAIN_DB = 20
+EXPOSURE_US = 2900
+GAIN_DB = 15
 
 # LAB thresholds for green LED in RGB565 mode.
 # Tune these in OpenMV IDE Threshold Editor under the real field lighting.
-GREEN_THRESHOLD_STRICT = (30, 100, -128, -22, -20, 65)    #(28, 100, -89, 7, -19, 96)
+GREEN_THRESHOLD_STRICT = (4, 73, -48, 101, -68, 127)    #(28, 100, -89, 7, -19, 96)
 GREEN_THRESHOLD_WIDE =(22, 100, -128, -16, -25, 75) #(22, 100, -83, -17, -22, 127)
-USE_WIDE_GREEN_FALLBACK = False
+USE_WIDE_GREEN_FALLBACK = True
 GREEN_THRESHOLDS = [GREEN_THRESHOLD_STRICT]
 if USE_WIDE_GREEN_FALLBACK:
     GREEN_THRESHOLDS.append(GREEN_THRESHOLD_WIDE)
 
-BLOB_PIXELS_MIN = 4
-BLOB_AREA_MIN = 8
+BLOB_PIXELS_MIN = 3
+BLOB_AREA_MIN = 4
 BLOB_AREA_MAX = 50000
 BLOB_MERGE = True
 BLOB_MARGIN = 2
@@ -89,7 +89,7 @@ BLOB_MARGIN = 2
 # CONF_ACCEPT 是唯一的发送门, 必须 <= STM32 的 DART_VISION_CONF_HOLD,
 # 否则 STM32 侧迟滞的低门限永远收不到对应的帧, 形同虚设。
 # 语义分工: 本门限负责"是否继续跟踪", STM32 的 CONF_ACQUIRE 负责"是否进入制导"。
-CONF_ACCEPT = 52
+CONF_ACCEPT = 50
 
 # CONF_STRONG / CONF_REACQUIRE 也尚未按 12.5 m 实测标定。
 #
@@ -360,8 +360,8 @@ def init_sensor():
     sensor.reset()
     sensor.set_pixformat(sensor.RGB565)
     sensor.set_framesize(sensor.QVGA)
-    sensor.set_hmirror(True)
-    sensor.set_vflip(True)
+    # sensor.set_hmirror(True)
+    # sensor.set_vflip(True)
     try:
         sensor.set_framerate(FPS_TARGET)
     except Exception:
