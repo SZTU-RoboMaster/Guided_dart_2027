@@ -57,14 +57,14 @@
 #define DART_RL_PROXY_RANGE_M                  24.09f
 #define DART_RL_PROXY_V_LAUNCH_MPS             17.4f
 #define DART_RL_PROXY_MAX_TIME_S               2.5f
-#define DART_RL_PROXY_CAPTURE_RANGE_M          12.5f
+#define DART_RL_PROXY_CAPTURE_RANGE_M          17.75f
 #define DART_RL_PROXY_RATE_LIMIT_RAD_S         7.0f
 #define DART_RL_PROXY_LOS_RATE_LPF_S           0.04f
-#define DART_RL_PROXY_KP_Y                     5.9463596344f
-#define DART_RL_PROXY_KD_Y                     0.48038896918f
-#define DART_RL_PROXY_KP_Z                     5.9463596344f
-#define DART_RL_PROXY_KD_Z                     0.48038896918f
-#define DART_RL_PROXY_BIAS_Q                   1.19200122356f
+#define DART_RL_PROXY_KP_Y                     4.0f
+#define DART_RL_PROXY_KD_Y                     0.375f
+#define DART_RL_PROXY_KP_Z                     8.0f
+#define DART_RL_PROXY_KD_Z                     0.25f
+#define DART_RL_PROXY_BIAS_Q                   0.5f
 
 #define DART_GUIDANCE_PREDICT_HOLD_MAX_MS       350U           /* 每帧预测最长时间 (ms)，与误差上限匹配 */
 #define DART_GUIDANCE_PREDICT_MAX_STEP_MS        10U           /* 两次预测更新之间允许的最大间隔 (ms) */
